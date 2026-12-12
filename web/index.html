@@ -41,6 +41,7 @@
 
 <nav class="tabs">
   <button class="tab active" data-tab="run">采集</button>
+  <button class="tab" data-tab="sites">网站库</button>
   <button class="tab" data-tab="sources">信源</button>
   <button class="tab" data-tab="report">日报</button>
   <button class="tab" data-tab="audit">审计</button>
@@ -59,6 +60,18 @@
       <button class="primary" id="btnRun">采集</button>
     </div>
     <div id="result" style="margin-top:26px"></div>
+  </section>
+
+  <section class="panel" id="panel-sites">
+    <div class="row">
+      <label><span>搜索</span><input id="siteSearch" placeholder="名称 / 网址 / 用途"></label>
+      <label><span>分类</span><select id="siteCat"><option value="">全部</option></select></label>
+    </div>
+    <div class="actions">
+      <button class="primary" id="btnImportAll">全部导入为信源</button>
+      <span class="note" id="siteNote">收录 0 个网站</span>
+    </div>
+    <div id="siteList"></div>
   </section>
 
   <section class="panel" id="panel-sources">

@@ -29,6 +29,42 @@ WEB = os.path.join(ROOT, "web")
 store = Store()
 
 
+def _norm_url(u: str) -> str:
+    """裸域名补 https://，已是完整 URL 的原样返回。"""
+    u = (u or "").strip()
+    if not u:
+        return u
+    if u.startswith(("http://", "https://")):
+        return u
+    return "https://" + u.lstrip("/")
+
+
+def _load_site_library() -> dict:
+    """合并两份网站库，补齐完整 URL 与合规标记。"""
+    sites = []
+    for fn in ("sites_seed.json", "sites_seed_cn.json"):
+        p = os.path.join(ROOT, "data", fn)
+        if not os.path.exists(p):
+            continue
+        try:
+            d = json.load(open(p, encoding="utf-8"))
+        except Exception:
+            continue
+        for s in d.get("sites", []):
+            sites.append({
+                "name": s.get("name", ""),
+                "url": _norm_url(s.get("url", "")),
+                "cat": s.get("cat", "其他"),
+                "desc": s.get("desc", ""),
+                "use": s.get("use", ""),
+                "compliance": s.get("compliance", "ok"),
+            })
+    cats = {}
+    for s in sites:
+        cats[s["cat"]] = cats.get(s["cat"], 0) + 1
+    return {"sites": sites, "total": len(sites), "categories": cats}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code: int, body: str, ctype: str = "application/json; charset=utf-8"):
         data = body.encode("utf-8")
@@ -92,6 +128,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._json({"ok": True, "version": __version__})
             return
+        if path == "/api/sites":
+            self._json(_load_site_library())
+            return
         if path == "/api/latest":
             rp = os.path.join(ROOT, "data", "latest_result.json")
             if os.path.exists(rp):
@@ -113,6 +152,25 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         body = self._body()
 
+        if path == "/api/sites/import":
+            # 批量把网站库条目导入为信源；不做网络探测（避免无网环境误禁用）
+            lib = _load_site_library()
+            exclude = {s["url"] for s in lib["sites"] if s["compliance"] == "exclude"}
+            wanted = body.get("urls")
+            picked = [s for s in lib["sites"]
+                      if s["url"] not in exclude and (wanted is None or s["url"] in wanted)]
+            added = 0
+            for s in picked:
+                src = Source(url=s["url"], category=s["cat"])
+                src.orientation = "auto"
+                src.enabled = True
+                store.put_source(src)
+                added += 1
+            store.audit({"event": "import_sites", "added": added,
+                         "skipped_excluded": len(exclude)})
+            self._json({"added": added, "total_sources": len(store.get_sources()),
+                        "skipped_excluded": len(exclude)})
+            return
         if path == "/api/probe":
             url = body.get("url", "")
             engine = Engine(store=store)

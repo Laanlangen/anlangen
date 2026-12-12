@@ -77,6 +77,17 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
 .note{font-size:11px;color:var(--ink-2);margin:0 0 14px}
 .count{font-family:var(--serif);font-size:28px;color:var(--accent)}
 
+/* 网站库卡片 */
+#siteList{max-height:520px;overflow:auto;margin-top:8px;border-top:1px solid var(--line)}
+.site-item{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding:11px 2px;align-items:flex-start}
+.site-main{min-width:0;flex:1}
+.site-main b{font-size:13px;color:var(--ink)}
+.site-url{font-family:ui-monospace,monospace;font-size:11px;color:var(--accent);margin-left:10px}
+.site-desc{font-size:11px;color:var(--ink-2);margin-top:3px;line-height:1.5}
+.site-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0}
+.site-cat{font-size:10px;color:var(--ink-2);border:1px solid var(--line);border-radius:2px;padding:2px 6px}
+.site-ex{font-size:10px;color:var(--alert)}
+
 /* 日报/审计 */
 pre.report{background:var(--paper-2);border:1px solid var(--line);border-radius:3px;padding:18px;font-family:var(--font);font-size:12px;line-height:1.8;white-space:pre-wrap;word-break:break-word;max-height:560px;overflow:auto}
 .audit-row{font-family:ui-monospace,monospace;font-size:11px;color:var(--ink-2);border-bottom:1px solid var(--line);padding:6px 0}
