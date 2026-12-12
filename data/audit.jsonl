@@ -1,0 +1,7 @@
+{"event": "add_source", "url": "https://example.edu.cn/jobs", "orientation": "offline", "evidence": "内置演示页（离线，无需网络）", "ts": "2026-12-12T21:05:09"}
+{"event": "add_source", "url": "https://example.gov.cn/policy", "orientation": "offline", "evidence": "内置演示页（离线，无需网络）", "ts": "2026-12-12T21:05:10"}
+{"event": "add_source", "url": "https://example-bid.cn/tender", "orientation": "offline", "evidence": "内置演示页（离线，无需网络）", "ts": "2026-12-12T21:05:10"}
+{"event": "fetch_offline", "url": "https://example.edu.cn/jobs", "status": 200, "ts": "2026-12-12T21:05:10"}
+{"event": "fetch_offline", "url": "https://example.gov.cn/policy", "status": 200, "ts": "2026-12-12T21:05:10"}
+{"event": "fetch_offline", "url": "https://example-bid.cn/tender", "status": 200, "ts": "2026-12-12T21:05:10"}
+{"event": "run", "days": 30, "sources": 3, "intel": 3, "use_pro": true, "ts": "2026-12-12T21:05:10"}

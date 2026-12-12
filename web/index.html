@@ -7,126 +7,83 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="app">
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">a</span>
-      <div>
-        <div class="name">anlangen</div>
-        <div class="tagline">精准情报引擎 · 圈定信源，按时间窗，只提炼重点</div>
-      </div>
+<div class="shell">
+
+<header class="top">
+  <div class="brand">anlangen<i>.</i></div>
+  <div class="status" id="status">就绪</div>
+</header>
+
+<section class="hero">
+  <h1>情报，<em>不链接。</em></h1>
+  <p class="lead">圈定你信任的网站，按时间窗发现更新，只把重点提炼给你。</p>
+  <div class="hero-row">
+    <svg width="150" height="110" viewBox="0 0 200 130" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="100" cy="65" r="8" stroke="#2E7D6B" stroke-width="2"/>
+      <path d="M100 73 C88 84 88 102 88 118 M100 73 C112 84 112 102 112 118 M92 100 L76 116 M108 100 L124 116" stroke="#1C1B19" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="100" cy="52" r="11" stroke="#1C1B19" stroke-width="2"/>
+      <circle cx="100" cy="65" r="26" stroke="#DAD6CC" stroke-width="1" stroke-dasharray="3 4"/>
+      <circle cx="34" cy="40" r="3" fill="#2E7D6B"/><circle cx="168" cy="44" r="3" fill="#2E7D6B"/>
+      <circle cx="28" cy="96" r="3" fill="#2E7D6B"/><circle cx="174" cy="92" r="3" fill="#2E7D6B"/>
+      <circle cx="60" cy="18" r="3" fill="#2E7D6B"/><circle cx="146" cy="116" r="3" fill="#2E7D6B"/>
+    </svg>
+    <div class="say"><b>你是主体，网站是镜子。</b><br>先定朝向再照，收获反弹回你。</div>
+  </div>
+  <div class="wave"></div>
+  <div class="steps">
+    <div class="step"><div class="n">01</div><div class="t">圈定信源</div><div class="d">添加网站</div></div>
+    <div class="step"><div class="n">02</div><div class="t">增量发现</div><div class="d">只问变没变</div></div>
+    <div class="step"><div class="n">03</div><div class="t">时间窗</div><div class="d">3天/5天/1月</div></div>
+    <div class="step"><div class="n">04</div><div class="t">正文抽取</div><div class="d">只留正文</div></div>
+    <div class="step"><div class="n">05</div><div class="t">重点提炼</div><div class="d">按模板给字段</div></div>
+  </div>
+</section>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="run">采集</button>
+  <button class="tab" data-tab="sources">信源</button>
+  <button class="tab" data-tab="report">日报</button>
+  <button class="tab" data-tab="audit">审计</button>
+</nav>
+
+<main>
+  <section class="panel active" id="panel-run">
+    <div class="row">
+      <label><span>时间窗</span><select id="days"><option value="3">3 天</option><option value="5">5 天</option><option value="7" selected>1 周</option><option value="30">1 月</option></select></label>
+      <label><span>模板</span><select id="tpl"></select></label>
+      <label><span>关键词（可选）</span><input id="kw" placeholder="空格分隔"></label>
     </div>
-    <div class="status" id="status">就绪</div>
-  </header>
+    <div class="actions">
+      <label class="check-label"><input type="checkbox" id="pro"> 专业层</label>
+      <label class="check-label"><input type="checkbox" id="offline" checked> 演示数据</label>
+      <button class="primary" id="btnRun">采集</button>
+    </div>
+    <div id="result" style="margin-top:26px"></div>
+  </section>
 
-  <nav class="tabs">
-    <button class="tab active" data-tab="workbench">工作台</button>
-    <button class="tab" data-tab="sources">镜像信源</button>
-    <button class="tab" data-tab="template">重点模板</button>
-    <button class="tab" data-tab="report">情报日报</button>
-    <button class="tab" data-tab="audit">审计日志</button>
-  </nav>
+  <section class="panel" id="panel-sources">
+    <div class="row">
+      <label><span>网址</span><input id="srcUrl" placeholder="https://..."></label>
+      <label><span>类别</span><select id="srcCat"><option>校内</option><option>公司内</option><option>国内</option><option>国际</option><option>自定义</option></select></label>
+    </div>
+    <div class="actions"><button id="btnAdd">添加</button><span class="note" id="probeNote"></span></div>
+    <p class="note" style="margin-top:22px">已圈定 <span class="count" id="srcCount">0</span> 个网站</p>
+    <div id="srcList"></div>
+  </section>
 
-  <main>
-    <!-- 工作台 -->
-    <section class="panel active" id="panel-workbench">
-      <div class="card hero">
-        <h1>把网页变成你的情报</h1>
-        <p>先圈定你信任的网站，设好时间窗与重点模板，引擎会持续发现更新、抽取正文、只把结论推给你。</p>
-        <div class="flow">
-          <span>圈定信源</span><i>→</i><span>增量发现</span><i>→</i><span>时间窗</span><i>→</i><span>正文抽取</span><i>→</i><span>重点提炼</span>
-        </div>
-      </div>
+  <section class="panel" id="panel-report">
+    <pre class="report" id="reportView">暂无日报</pre>
+  </section>
 
-      <div class="card">
-        <h2>运行采集</h2>
-        <div class="form-row">
-          <label>时间窗
-            <select id="run-days">
-              <option value="3">最近 3 天</option>
-              <option value="5">最近 5 天</option>
-              <option value="7" selected>最近 1 周</option>
-              <option value="30">最近 1 月</option>
-            </select>
-          </label>
-          <label>重点模板
-            <select id="run-template"></select>
-          </label>
-          <label class="check"><input type="checkbox" id="run-pro"> 专业层（质量评分 + 告警）</label>
-          <label class="check"><input type="checkbox" id="run-offline" checked> 离线演示数据</label>
-        </div>
-        <div class="form-row">
-          <input id="run-keywords" placeholder="关键词（空格分隔，留空用模板默认）">
-          <button class="primary" id="btn-run">采集并提炼</button>
-        </div>
-      </div>
+  <section class="panel" id="panel-audit">
+    <div id="auditView"></div>
+  </section>
+</main>
 
-      <div id="result-area"></div>
-    </section>
-
-    <!-- 镜像信源 -->
-    <section class="panel" id="panel-sources">
-      <div class="card">
-        <h2>添加一面"镜子"</h2>
-        <p class="hint">引擎会先探测网站特点，自动确定"朝向"（RSS / sitemap / 增量 / 需专业扩展）。</p>
-        <div class="form-row">
-          <input id="src-url" placeholder="https://example.edu.cn/jobs">
-          <select id="src-cat">
-            <option>校内</option><option>公司内</option><option>国内</option><option>国际</option><option>自定义</option>
-          </select>
-          <button class="primary" id="btn-add-src">添加</button>
-        </div>
-        <div id="probe-result" class="probe-result"></div>
-      </div>
-      <div class="card">
-        <h2>已圈定的信源 <span class="count" id="src-count">0</span></h2>
-        <div id="src-list" class="list"></div>
-      </div>
-    </section>
-
-    <!-- 重点模板 -->
-    <section class="panel" id="panel-template">
-      <div class="card">
-        <h2>人主引擎辅</h2>
-        <p class="hint">"什么算重点"由你定义。系统可根据课表推演初版，但你随时能改——人为主，引擎为辅。</p>
-        <div class="form-row">
-          <input id="profile-text" placeholder="贴入课表/工作安排，如：周一金融学，周五准备实习，关注校招">
-          <button id="btn-infer">推演画像</button>
-        </div>
-        <div id="profile-result"></div>
-        <h3>自定义模板</h3>
-        <div class="form-row">
-          <input id="tpl-name" placeholder="模板名，如：校招">
-          <input id="tpl-fields" placeholder="字段，逗号分隔：岗位,地点,截止日期">
-          <input id="tpl-keywords" placeholder="关键词，逗号分隔：校招,网申,截止">
-        </div>
-        <div class="form-row">
-          <button id="btn-save-tpl">保存模板</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- 情报日报 -->
-    <section class="panel" id="panel-report">
-      <div class="card">
-        <h2>最近一份情报日报</h2>
-        <pre id="report-view" class="report-view">暂无日报，请先在工作台运行采集。</pre>
-      </div>
-    </section>
-
-    <!-- 审计 -->
-    <section class="panel" id="panel-audit">
-      <div class="card">
-        <h2>请求审计日志</h2>
-        <p class="hint">每次抓取、合规检查、质量评分都留痕，可追溯。</p>
-        <div id="audit-view" class="audit-view"></div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="footer">
-    anlangen · 零依赖 · 合规优先（RFC 9309）· <a href="https://github.com/Laanlangen/anlangen" target="_blank">GitHub</a>
-  </footer>
+<footer class="foot">
+  <span>anlangen · 零依赖 · 合规优先</span>
+  <span class="barcode">||| ||| || ||| || | |||</span>
+</footer>
 </div>
 <script src="/app.js"></script>
 </body>

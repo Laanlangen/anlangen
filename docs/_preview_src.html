@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><style>
+*{box-sizing:border-box}
+body{margin:0;background:#F7F5EF;color:#1C1B19;font-family:"PingFang SC","Microsoft YaHei",-apple-system,Arial,sans-serif;width:1000px}
+.wrap{padding:52px 64px}
+.kicker{font-size:11px;color:#6B6862;letter-spacing:3px;margin-bottom:28px}
+h1{font-family:Georgia,"Songti SC",serif;font-size:64px;font-weight:400;line-height:1.1;margin:0 0 8px}
+h1 em{font-style:italic;color:#2E7D6B}
+.sub{font-size:13px;color:#6B6862;margin-bottom:40px;max-width:560px;line-height:1.8}
+.hero{display:flex;align-items:center;gap:40px;border-top:1px solid #DAD6CC;border-bottom:1px solid #DAD6CC;padding:28px 0;margin-bottom:44px}
+.hero svg{flex-shrink:0}
+.hero .txt{font-size:12px;color:#6B6862;line-height:2}
+.hero .txt b{color:#1C1B19;font-size:14px;font-weight:500}
+.wave{height:14px;margin:8px 0 40px;background:repeating-linear-gradient(135deg,#2E7D6B 0 2px,transparent 2px 14px);opacity:.35}
+.steps{display:flex;gap:20px;margin-bottom:44px}
+.step{flex:1;border-top:1px solid #1C1B19;padding-top:10px}
+.step .n{font-family:Georgia,serif;font-size:38px;color:#2E7D6B;line-height:1}
+.step .t{font-size:12px;margin-top:8px;color:#1C1B19}
+.step .d{font-size:10px;color:#6B6862;margin-top:4px;line-height:1.6}
+.report{border:1px solid #DAD6CC;padding:24px 28px;background:#FFFDF8}
+.report h2{font-size:20px;font-weight:500;margin:0 0 4px}
+.report .meta{font-size:11px;color:#6B6862;margin-bottom:18px}
+.row{border-top:1px solid #E6E2D8;padding:12px 0}
+.row .rt{font-size:14px;margin-bottom:6px}
+.row .rf{font-size:12px;color:#6B6862}
+.row .rf b{color:#1C1B19}
+.foot{margin-top:28px;font-size:10px;color:#6B6862;border-top:1px solid #DAD6CC;padding-top:14px;display:flex;justify-content:space-between}
+.barcode{font-family:monospace;letter-spacing:2px;font-size:9px;color:#6B6862}
+.vert{position:absolute;right:28px;top:52px;writing-mode:vertical-rl;font-size:10px;color:#6B6862;letter-spacing:4px}
+</style></head><body><div class="wrap">
+<div class="vert">anlangen · 2026 · v0.1</div>
+<div class="kicker">精准情报引擎 / INTELLIGENCE, NOT LINKS</div>
+<h1>情报，<em>不链接。</em></h1>
+<div class="sub">圈定你信任的网站，按时间窗发现更新，只把重点提炼给你。<br>一个安静、克制、不用安装任何东西的工具。</div>
+
+<div class="hero">
+<svg width="200" height="130" viewBox="0 0 200 130" fill="none" xmlns="http://www.w3.org/2000/svg">
+<circle cx="100" cy="65" r="8" stroke="#2E7D6B" stroke-width="2"/>
+<path d="M100 73 C88 84 88 102 88 118 M100 73 C112 84 112 102 112 118 M92 100 L76 116 M108 100 L124 116" stroke="#1C1B19" stroke-width="2" stroke-linecap="round"/>
+<circle cx="100" cy="52" r="11" stroke="#1C1B19" stroke-width="2"/>
+<circle cx="100" cy="65" r="26" stroke="#DAD6CC" stroke-width="1" stroke-dasharray="3 4"/>
+<circle cx="34" cy="40" r="3" fill="#2E7D6B"/><circle cx="168" cy="44" r="3" fill="#2E7D6B"/>
+<circle cx="28" cy="96" r="3" fill="#2E7D6B"/><circle cx="174" cy="92" r="3" fill="#2E7D6B"/>
+<circle cx="60" cy="18" r="3" fill="#2E7D6B"/><circle cx="146" cy="116" r="3" fill="#2E7D6B"/>
+<text x="30" y="30" font-size="9" fill="#6B6862">校内</text><text x="158" y="34" font-size="9" fill="#6B6862">商机</text>
+<text x="20" y="110" font-size="9" fill="#6B6862">政策</text><text x="160" y="106" font-size="9" fill="#6B6862">国际</text>
+</svg>
+<div class="txt"><b>你是主体，网站是镜子。</b><br>先按需求调整每面镜子的朝向，再照；<br>收获反弹回你，你不会两手空空。<br><br><span style="color:#2E7D6B">这就是镜像拓扑。</span></div>
+</div>
+
+<div class="wave"></div>
+
+<div class="steps">
+<div class="step"><div class="n">01</div><div class="t">圈定信源</div><div class="d">你添加网站<br>系统判断朝向</div></div>
+<div class="step"><div class="n">02</div><div class="t">增量发现</div><div class="d">只问变没变<br>没变就跳过</div></div>
+<div class="step"><div class="n">03</div><div class="t">时间窗</div><div class="d">3天 / 5天 / 1月<br>按半衰期排序</div></div>
+<div class="step"><div class="n">04</div><div class="t">正文抽取</div><div class="d">去掉导航广告<br>只留正文</div></div>
+<div class="step"><div class="n">05</div><div class="t">重点提炼</div><div class="d">按你的模板<br>只给关键字段</div></div>
+</div>
+
+<div class="report">
+<h2>它交给你的东西</h2><div class="meta">2026-12-12 · 3 条情报 · 一份日报，不是一堆待点开的链接</div>
+<div class="row"><div class="rt">2026 冬季校园招聘 · 金融分析师实习生</div><div class="rf">· <b>岗位</b> 金融分析师实习生　· <b>地点</b> 北京朝阳　· <b>截止</b> 2026-12-20</div></div>
+<div class="row"><div class="rt">信息化设备采购项目招标公告</div><div class="rf">· <b>预算</b> 280 万元　· <b>资质</b> 信息系统集成　· <b>截止</b> 2026-12-18</div></div>
+<div class="row"><div class="rt">关于加强土地节约集约利用的若干意见</div><div class="rf">· <b>生效</b> 2027-01-01　· <b>关键数字</b> 单位GDP建设用地降10%</div></div>
+</div>
+
+<div class="foot"><span>圈定信源 → 时间窗 → 提炼重点　·　零依赖　·　企业内部授权版已就绪</span><span class="barcode">||| ||| || ||| || | |||</span></div>
+</div></body></html>
