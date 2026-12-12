@@ -110,8 +110,13 @@ class Engine:
     # ---------- 主链 ----------
     def run(self, days: int = 7, template: Optional[Template] = None,
             keywords: Optional[List[str]] = None,
-            use_scheduler: bool = True) -> Dict:
-        """跑主链，返回 {intel, report, audit, pro_stats}。"""
+            use_scheduler: bool = True, real_time: bool = False,
+            progress=None) -> Dict:
+        """跑主链，返回 {intel, report, audit, pro_stats}。
+
+        real_time=True：按文档严格限速（每站 2-8 秒），用于真实采集；
+        progress(done, total, url)：可选进度回调，供后台任务上报。
+        """
         sources = [s for s in self.store.get_sources() if s.enabled]
         template = template or (self.store.get_templates() or [Template.internship()])[0]
         kws = keywords or template.keywords
@@ -120,11 +125,20 @@ class Engine:
         if self.use_pro and self._pro:
             kws = self._pro["borrow"].expand(" ".join(kws)) or kws
 
-        scheduler = BallScheduler(jitter=use_scheduler)
+        scheduler = BallScheduler(jitter=use_scheduler, real_time=real_time)
         collected: List[Tuple[Intel, Source]] = []
+        total = len(sources)
+        done = [0]
 
         def task(src: Source):
-            return self._process_one(src, template, kws, days)
+            r = self._process_one(src, template, kws, days)
+            done[0] += 1
+            if progress:
+                try:
+                    progress(done[0], total, src.url)
+                except Exception:
+                    pass
+            return r
 
         results = scheduler.run(sources, task)
         for r in results:
@@ -171,6 +185,9 @@ class Engine:
             "stats": scheduler.stats(),
             "pro_stats": pro_stats,
             "extractor": extract.using_pro_extractor() and "trafilatura" or "builtin",
+            "mode": "real" if real_time else "demo",
+            "sources_total": total,
+            "sources_visited": scheduler.stats()["visits"],
         }
 
     def _process_one(self, src: Source, template: Template,

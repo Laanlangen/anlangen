@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -28,6 +30,51 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
 
 store = Store()
+
+# 后台真实采集任务：真限速跑全站，进度通过 /api/run/status 查询
+_job = {"running": False, "done": 0, "total": 0, "url": "", "error": "",
+        "result": None, "mode": "real", "started": ""}
+_job_lock = threading.Lock()
+
+
+def _build_template(tdata):
+    """从请求体构造模板，内置优先、自定义从 store 取完整定义。"""
+    if not tdata:
+        return Template.internship()
+    tname = tdata.get("name", "")
+    builtins = {"实习": Template.internship, "商机": Template.business,
+                "政策": Template.policy}
+    if tname in builtins:
+        return builtins[tname]()
+    for t in store.get_templates():
+        if t.name == tname:
+            return t
+    return Template.from_dict(tdata)
+
+
+def _run_real_job(days, use_pro, kw, tdata):
+    """后台线程：按文档真限速采集整条主链。"""
+    global _job
+    try:
+        engine = Engine(store=store, use_pro=use_pro, offline=False)
+        def progress(done, total, url):
+            with _job_lock:
+                _job["done"] = done
+                _job["total"] = total
+                _job["url"] = url
+        result = engine.run(days=days, template=_build_template(tdata),
+                            keywords=kw, real_time=True, progress=progress)
+        with open(os.path.join(ROOT, "data", "latest_result.json"), "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False)
+        with _job_lock:
+            _job["result"] = result
+            _job["done"] = _job["total"]
+    except Exception as e:
+        with _job_lock:
+            _job["error"] = str(e)
+    finally:
+        with _job_lock:
+            _job["running"] = False
 
 
 def _norm_url(u: str) -> str:
@@ -132,6 +179,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/sites":
             self._json(_load_site_library())
             return
+        if path == "/api/run/status":
+            with _job_lock:
+                self._json({
+                    "running": _job["running"], "done": _job["done"],
+                    "total": _job["total"], "url": _job["url"],
+                    "error": _job["error"], "mode": _job["mode"],
+                    "started": _job["started"],
+                    "finished": bool(_job["result"] is not None and not _job["running"]),
+                })
+            return
         if path == "/api/latest":
             rp = os.path.join(ROOT, "data", "latest_result.json")
             if os.path.exists(rp):
@@ -187,31 +244,30 @@ class Handler(BaseHTTPRequestHandler):
             info = engine.add_source(src)
             self._json(info)
             return
-        if path == "/api/run":
+        if path == "/api/run/async":
+            # 真实采集：后台按文档真限速跑全站，立即返回，前端轮询 /api/run/status
+            with _job_lock:
+                if _job["running"]:
+                    self._json({"started": False, "error": "已有采集任务在运行"})
+                    return
+                _job.update({"running": True, "done": 0, "total": 0, "url": "",
+                             "error": "", "result": None, "mode": "real",
+                             "started": datetime.now().isoformat()})
             days = int(body.get("days", 7))
             use_pro = bool(body.get("use_pro", False))
-            offline = bool(body.get("offline", False))
             kw = body.get("keywords") or None
-            # 模板：优先按名字取已保存的内置/自定义定义，避免字段丢失
             tdata = body.get("template")
-            template = None
-            if tdata:
-                tname = tdata.get("name", "")
-                # 内置模板
-                builtins = {"实习": Template.internship, "商机": Template.business,
-                            "政策": Template.policy}
-                if tname in builtins:
-                    template = builtins[tname]()
-                else:
-                    # 自定义模板从 store 取完整定义
-                    for t in store.get_templates():
-                        if t.name == tname:
-                            template = t
-                            break
-                if template is None:
-                    template = Template.from_dict(tdata)
-            else:
-                template = Template.internship()
+            threading.Thread(target=_run_real_job,
+                             args=(days, use_pro, kw, tdata), daemon=True).start()
+            self._json({"started": True, "mode": "real"})
+            return
+        if path == "/api/run":
+            # 演示采集：内置样例页，秒级出结果，用于展示全链路
+            days = int(body.get("days", 7))
+            use_pro = bool(body.get("use_pro", False))
+            offline = bool(body.get("offline", True))
+            kw = body.get("keywords") or None
+            template = _build_template(body.get("template"))
             engine = Engine(store=store, use_pro=use_pro, offline=offline)
             result = engine.run(days=days, template=template, keywords=kw)
             # 缓存最近一次结果，供工作台首屏展示（也是 README 截图的来源）

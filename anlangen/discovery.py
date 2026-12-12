@@ -98,16 +98,17 @@ def fetch_compare(source: Source, timeout: float = TIMEOUT) -> FetchResult:
     has_conditional = bool(old_etag or old_lm)
     if has_conditional:
         result.reason = "ETag/Last-Modified 变化，判定为更新"
+    elif not source.first_seen_articles:
+        # 首次抓取：建立基线，但同样把当前内容送进提炼链——
+        # 否则「第一次跑什么都看不到」，引擎看起来像没工作。
+        # 基线只用于后续判定变化，不阻塞首跑产出。
+        result.changed = True
+        result.reason = "首次抓取，已建基线并提炼当前内容"
+    elif old_hash == new_hash:
+        result.changed = False
+        result.reason = "内容哈希未变，跳过"
     else:
-        # 无条件请求信号：用自己的内容哈希判定
-        if not source.first_seen_articles:
-            result.changed = False
-            result.reason = "首次抓取，建立首日基线"
-        elif old_hash == new_hash:
-            result.changed = False
-            result.reason = "内容哈希未变，跳过"
-        else:
-            result.reason = "内容哈希变化，判定为更新"
+        result.reason = "内容哈希变化，判定为更新"
 
     # 更新持久化状态
     source.etag = result.headers.get("ETag", old_etag)

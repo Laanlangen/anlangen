@@ -76,9 +76,11 @@ def distill(article: Article, source: Source, template: Template,
     hl = _highlights(article, keywords or template.keywords)
     fields = _field_values(article, template)
 
-    # 语义相关分：关键词命中 + 字段命中
-    semantic = min(1.0, len(hl) * 0.2 + len(fields) * 0.1 + len(article.keywords_hit) * 0.1)
-    score = timefilter.combined_score(semantic, age if trusted else None,
+    # 命中相关分：关键词命中句 + 模板字段 + 关键词列表。
+    # 诚实说明：这是词面命中统计，不是向量 cos 相似度；
+    # 文档 §5.1 的 α·cos 中的 cos 项在此基础层用命中分近似，接入 embedding 后可替换。
+    hit_score = min(1.0, len(hl) * 0.2 + len(fields) * 0.1 + len(article.keywords_hit) * 0.1)
+    score = timefilter.combined_score(hit_score, age if trusted else None,
                                       timefilter.half_life_for(template.name))
 
     reason_parts = []
@@ -92,6 +94,7 @@ def distill(article: Article, source: Source, template: Template,
         reason_parts.append(f"命中关键词{len(hl)}句")
     if fields:
         reason_parts.append(f"抽到字段{len(fields)}个")
+    reason_parts.append(f"命中相关分{hit_score:.2f}（词面命中，非向量相似度）")
 
     intel = Intel(
         title=article.title, url=article.url, source=source.category,

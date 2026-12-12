@@ -39,19 +39,52 @@ async function loadTemplates() {
   });
 }
 
-/* 采集 */
-$('#btnRun').addEventListener('click', async () => {
-  $('#btnRun').disabled = true; status('采集中');
+/* 采集：演示（秒级）与真实（后台限速）两条路 */
+function runBody() {
   const kw = $('#kw').value.trim();
   const body = { days: +$('#days').value, use_pro: $('#pro').checked,
-    offline: $('#offline').checked, template: {name: $('#tpl').value || '实习'} };
+    template: {name: $('#tpl').value || '实习'} };
   if (kw) body.keywords = kw.split(/\s+/);
+  return body;
+}
+$('#btnDemo').addEventListener('click', async () => {
+  const btn = $('#btnDemo'); btn.disabled = true; status('演示采集中');
+  $('#progress').hidden = true;
   try {
-    const r = await api('/api/run', {method:'POST', body});
-    render(r); status('完成 · ' + r.intel.length + ' 条');
+    const r = await api('/api/run', {method:'POST', body:{...runBody(), offline:true}});
+    render(r); status('演示完成 · ' + r.intel.length + ' 条');
   } catch (e) { $('#result').innerHTML = '<p class="empty">错误：' + esc(e) + '</p>'; status('出错'); }
-  finally { $('#btnRun').disabled = false; }
+  finally { btn.disabled = false; }
 });
+$('#btnRun').addEventListener('click', async () => {
+  const btn = $('#btnRun'); btn.disabled = true; status('真实采集启动');
+  $('#progress').hidden = false;
+  $('#progFill').style.width = '0%'; $('#progText').textContent = '启动中…';
+  try {
+    const started = await api('/api/run/async', {method:'POST', body:runBody()});
+    if (!started.started) { status(started.error || '启动失败'); btn.disabled = false; return; }
+    pollProgress();
+  } catch (e) { status('启动出错'); btn.disabled = false; }
+});
+async function pollProgress() {
+  try {
+    const s = await api('/api/run/status');
+    if (s.total) {
+      const pct = Math.round(s.done / s.total * 100);
+      $('#progFill').style.width = pct + '%';
+      $('#progText').textContent = '已访问 ' + s.done + '/' + s.total + ' 站' + (s.url ? ' · ' + s.url : '');
+    }
+    if (s.error) { status('采集出错：' + s.error); $('#btnRun').disabled = false; return; }
+    if (s.running) { status('真实采集中 · ' + s.done + '/' + s.total); setTimeout(pollProgress, 1500); return; }
+    if (s.finished) {
+      const r = await api('/api/latest');
+      render(r); status('真实采集完成 · ' + (r.intel || []).length + ' 条');
+      $('#btnRun').disabled = false; $('#progText').textContent = '完成';
+      return;
+    }
+    setTimeout(pollProgress, 1500);
+  } catch (e) { status('进度查询出错'); $('#btnRun').disabled = false; }
+}
 
 function render(r) {
   let h = '';

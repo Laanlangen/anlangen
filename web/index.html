@@ -56,8 +56,13 @@
     </div>
     <div class="actions">
       <label class="check-label"><input type="checkbox" id="pro"> 专业层</label>
-      <label class="check-label"><input type="checkbox" id="offline" checked> 演示数据</label>
-      <button class="primary" id="btnRun">采集</button>
+      <button id="btnDemo">演示采集</button>
+      <button class="primary" id="btnRun">真实采集</button>
+    </div>
+    <p class="note" style="margin-top:10px">演示采集走内置样例、秒级出结果；真实采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页。</p>
+    <div id="progress" class="progress" hidden>
+      <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
+      <div class="prog-text" id="progText">准备中…</div>
     </div>
     <div id="result" style="margin-top:26px"></div>
   </section>

@@ -18,13 +18,18 @@ T = TypeVar("T")
 
 
 class BallScheduler:
-    """球式反弹调度器。"""
+    """球式反弹调度器。
+
+    real_time=True 时按文档 §6.3 真正执行 2-8 秒随机停顿与每站限速；
+    real_time=False（默认）时压缩为 0.05 秒，仅供演示快速验证调度顺序。
+    """
 
     def __init__(self, jitter: bool = True, quiet_window: tuple = None,
-                 crawl_delay: float = DEFAULT_CRAWL_DELAY):
+                 crawl_delay: float = DEFAULT_CRAWL_DELAY, real_time: bool = False):
         self.jitter = jitter
         self.quiet_window = quiet_window   # (start_hour, end_hour) 错峰，如 (8, 18) 表示只在这之外抓
         self.crawl_delay = crawl_delay
+        self.real_time = real_time
         self.log: List[dict] = []
 
     def _should_wait_for_window(self, now: datetime) -> float:
@@ -51,9 +56,10 @@ class BallScheduler:
                 pause = random.uniform(JITTER_MIN, JITTER_MAX)
                 pause = max(pause, self.crawl_delay)
                 self.log.append({"event": "jitter", "seconds": round(pause, 2),
-                                 "source": src.url})
-                # 演示模式：真实 sleep 可配置；默认做短暂停顿以便快速验证
-                time.sleep(min(pause, 0.05))
+                                 "source": src.url,
+                                 "mode": "real" if self.real_time else "demo"})
+                # 真实采集严格按文档限速；演示模式压缩以便快速验证调度顺序
+                time.sleep(pause if self.real_time else min(pause, 0.05))
             else:
                 self.log.append({"event": "visit", "source": src.url})
             try:

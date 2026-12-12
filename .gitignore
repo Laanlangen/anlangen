@@ -15,6 +15,8 @@ data/snapshots/
 data/enterprise_state.json
 data/enterprise_audit.jsonl
 data/internal_audit.jsonl
+data/audit.jsonl
+data/report.md
 data/latest_result.json
 
 # 系统

@@ -77,6 +77,12 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
 .note{font-size:11px;color:var(--ink-2);margin:0 0 14px}
 .count{font-family:var(--serif);font-size:28px;color:var(--accent)}
 
+/* 真实采集进度 */
+.progress{margin-top:14px}
+.prog-bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden}
+.prog-fill{height:100%;width:0;background:var(--accent);transition:width .3s}
+.prog-text{font-size:11px;color:var(--ink-2);margin-top:6px;font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 /* 网站库卡片 */
 #siteList{max-height:520px;overflow:auto;margin-top:8px;border-top:1px solid var(--line)}
 .site-item{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding:11px 2px;align-items:flex-start}
