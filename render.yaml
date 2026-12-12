@@ -1,12 +1,15 @@
-# 免费部署到 Render：从 GitHub 仓库一键拉起，链接形如 https://anlangen.onrender.com
-# 不含任何平台品牌字样，可自定义域名。零依赖，无需 build。
+# 免费部署到 Render —— 从 GitHub 仓库一键拉起
+# 部署后链接形如 https://anlangen.onrender.com（不含 workbuddy 字样）
+# 免费层：750 小时/月；15 分钟无访问会休眠，下次访问冷启动约 30-60 秒
 services:
   - type: web
     name: anlangen
-    env: python
+    runtime: python
     plan: free
-    buildCommand: ""
+    region: singapore          # 国内访问相对近的免费区；可选 oregon / frankfurt
+    buildCommand: ""           # 零依赖，无需安装
     startCommand: python server.py
+    healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.0
+        value: "3.11"
