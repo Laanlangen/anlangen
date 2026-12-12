@@ -1,0 +1,8 @@
+{
+  "note": "演示信源。orientation=offline 使用内置样例 HTML（离线可跑）；其余为真实公开网站，运行 demo.py --offline 时跳过。",
+  "sources": [
+    {"url": "https://example.edu.cn/jobs", "category": "校内", "orientation": "offline"},
+    {"url": "https://example.gov.cn/policy", "category": "国内", "orientation": "offline"},
+    {"url": "https://example-bid.cn/tender", "category": "国内", "orientation": "offline"}
+  ]
+}

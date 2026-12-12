@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>anlangen · 精准情报引擎</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">a</span>
+      <div>
+        <div class="name">anlangen</div>
+        <div class="tagline">精准情报引擎 · 圈定信源，按时间窗，只提炼重点</div>
+      </div>
+    </div>
+    <div class="status" id="status">就绪</div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="workbench">工作台</button>
+    <button class="tab" data-tab="sources">镜像信源</button>
+    <button class="tab" data-tab="template">重点模板</button>
+    <button class="tab" data-tab="report">情报日报</button>
+    <button class="tab" data-tab="audit">审计日志</button>
+  </nav>
+
+  <main>
+    <!-- 工作台 -->
+    <section class="panel active" id="panel-workbench">
+      <div class="card hero">
+        <h1>把网页变成你的情报</h1>
+        <p>先圈定你信任的网站，设好时间窗与重点模板，引擎会持续发现更新、抽取正文、只把结论推给你。</p>
+        <div class="flow">
+          <span>圈定信源</span><i>→</i><span>增量发现</span><i>→</i><span>时间窗</span><i>→</i><span>正文抽取</span><i>→</i><span>重点提炼</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>运行采集</h2>
+        <div class="form-row">
+          <label>时间窗
+            <select id="run-days">
+              <option value="3">最近 3 天</option>
+              <option value="5">最近 5 天</option>
+              <option value="7" selected>最近 1 周</option>
+              <option value="30">最近 1 月</option>
+            </select>
+          </label>
+          <label>重点模板
+            <select id="run-template"></select>
+          </label>
+          <label class="check"><input type="checkbox" id="run-pro"> 专业层（质量评分 + 告警）</label>
+          <label class="check"><input type="checkbox" id="run-offline" checked> 离线演示数据</label>
+        </div>
+        <div class="form-row">
+          <input id="run-keywords" placeholder="关键词（空格分隔，留空用模板默认）">
+          <button class="primary" id="btn-run">采集并提炼</button>
+        </div>
+      </div>
+
+      <div id="result-area"></div>
+    </section>
+
+    <!-- 镜像信源 -->
+    <section class="panel" id="panel-sources">
+      <div class="card">
+        <h2>添加一面"镜子"</h2>
+        <p class="hint">引擎会先探测网站特点，自动确定"朝向"（RSS / sitemap / 增量 / 需专业扩展）。</p>
+        <div class="form-row">
+          <input id="src-url" placeholder="https://example.edu.cn/jobs">
+          <select id="src-cat">
+            <option>校内</option><option>公司内</option><option>国内</option><option>国际</option><option>自定义</option>
+          </select>
+          <button class="primary" id="btn-add-src">添加</button>
+        </div>
+        <div id="probe-result" class="probe-result"></div>
+      </div>
+      <div class="card">
+        <h2>已圈定的信源 <span class="count" id="src-count">0</span></h2>
+        <div id="src-list" class="list"></div>
+      </div>
+    </section>
+
+    <!-- 重点模板 -->
+    <section class="panel" id="panel-template">
+      <div class="card">
+        <h2>人主引擎辅</h2>
+        <p class="hint">"什么算重点"由你定义。系统可根据课表推演初版，但你随时能改——人为主，引擎为辅。</p>
+        <div class="form-row">
+          <input id="profile-text" placeholder="贴入课表/工作安排，如：周一金融学，周五准备实习，关注校招">
+          <button id="btn-infer">推演画像</button>
+        </div>
+        <div id="profile-result"></div>
+        <h3>自定义模板</h3>
+        <div class="form-row">
+          <input id="tpl-name" placeholder="模板名，如：校招">
+          <input id="tpl-fields" placeholder="字段，逗号分隔：岗位,地点,截止日期">
+          <input id="tpl-keywords" placeholder="关键词，逗号分隔：校招,网申,截止">
+        </div>
+        <div class="form-row">
+          <button id="btn-save-tpl">保存模板</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 情报日报 -->
+    <section class="panel" id="panel-report">
+      <div class="card">
+        <h2>最近一份情报日报</h2>
+        <pre id="report-view" class="report-view">暂无日报，请先在工作台运行采集。</pre>
+      </div>
+    </section>
+
+    <!-- 审计 -->
+    <section class="panel" id="panel-audit">
+      <div class="card">
+        <h2>请求审计日志</h2>
+        <p class="hint">每次抓取、合规检查、质量评分都留痕，可追溯。</p>
+        <div id="audit-view" class="audit-view"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    anlangen · 零依赖 · 合规优先（RFC 9309）· <a href="https://github.com/Laanlangen/anlangen" target="_blank">GitHub</a>
+  </footer>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

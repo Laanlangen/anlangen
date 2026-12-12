@@ -1,0 +1,13 @@
+# anlangen 可选增强依赖
+# 核心引擎只用 Python 标准库，不安装本文件也能完整运行。
+# 以下依赖仅用于提升正文抽取与 HTTP 质量，装上后会自动启用。
+
+# 高质量正文抽取（WCEB 榜单 F1 0.791，去掉导航/广告/页脚）
+trafilatura>=1.12
+
+# 更友好的 HTTP 请求（条件请求、会话复用）
+requests>=2.31
+
+# 说明：
+# - 不装 trafilatura -> 自动降级到内置 html.parser 抽取器，仍可用
+# - 不装 requests    -> 自动使用 urllib.request，仍可用
