@@ -92,8 +92,12 @@ function renderSites() {
   $('#siteNote').textContent = '显示 ' + list.length + ' / 收录 ' + SITE_LIB.length + ' 个网站';
   $('#siteList').innerHTML = list.map(s => {
     const ex = s.compliance === 'exclude';
-    return '<div class="site-item"><div class="site-main"><b>' + esc(s.name) + '</b>'
-      + '<span class="site-url">' + esc(s.url) + '</span>'
+    const name = ex ? esc(s.name)
+      : '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.name) + '</a>';
+    const url = ex ? esc(s.url)
+      : '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.url) + '</a>';
+    return '<div class="site-item"><div class="site-main"><b>' + name + '</b>'
+      + '<span class="site-url">' + url + '</span>'
       + '<div class="site-desc">' + esc(s.desc || s.use || '') + '</div></div>'
       + '<div class="site-side"><span class="site-cat">' + esc(s.cat) + '</span>'
       + (ex ? '<span class="site-ex">合规排除</span>' : '') + '</div></div>';

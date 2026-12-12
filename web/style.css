@@ -82,7 +82,11 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
 .site-item{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding:11px 2px;align-items:flex-start}
 .site-main{min-width:0;flex:1}
 .site-main b{font-size:13px;color:var(--ink)}
+.site-main b a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--line);cursor:pointer}
+.site-main b a:hover{border-bottom-color:var(--accent);color:var(--accent)}
 .site-url{font-family:ui-monospace,monospace;font-size:11px;color:var(--accent);margin-left:10px}
+.site-url a{color:var(--accent);text-decoration:none;cursor:pointer}
+.site-url a:hover{text-decoration:underline}
 .site-desc{font-size:11px;color:var(--ink-2);margin-top:3px;line-height:1.5}
 .site-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0}
 .site-cat{font-size:10px;color:var(--ink-2);border:1px solid var(--line);border-radius:2px;padding:2px 6px}
