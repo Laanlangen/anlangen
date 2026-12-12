@@ -22,7 +22,8 @@ from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
 
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8766
+# 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
+PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8766))
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
 
@@ -264,7 +265,7 @@ def main():
     print(f" 数据目录：{os.path.join(ROOT, 'data')}")
     print(" Ctrl+C 停止")
     print("=" * 60)
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
