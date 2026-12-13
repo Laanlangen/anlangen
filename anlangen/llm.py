@@ -154,12 +154,37 @@ def _parse_keywords(text: str) -> List[str]:
     return [p for p in parts if 1 < len(p) <= 12][:16]
 
 
-def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0) -> Optional[List[str]]:
-    """把一句需求扩成检索词。返回 None 表示模型不可用或失败——调用方应降级。"""
+def _cfg_with(override: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """在服务端配置的基础上，用调用方临时带来的 key/模型覆盖（BYOK：谁用谁付费）。"""
+    c = _cfg()
+    if override:
+        prov = (override.get("provider") or "").strip().lower()
+        preset = PRESETS.get(prov, {})
+        if prov:
+            c["provider"] = prov
+        if override.get("key"):
+            c["key"] = override["key"].strip()
+        if override.get("base"):
+            c["base"] = override["base"].strip().rstrip("/")
+        elif prov and preset.get("base"):
+            c["base"] = preset["base"]
+        if override.get("model"):
+            c["model"] = override["model"].strip()
+        elif prov and preset.get("model"):
+            c["model"] = preset["model"]
+    return c
+
+
+def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
+                    override: Optional[Dict[str, str]] = None) -> Optional[List[str]]:
+    """把一句需求扩成检索词。返回 None 表示模型不可用或失败——调用方应降级。
+
+    override 用于 BYOK：请求里临时带来的 key，不落盘、不共享。
+    """
     intent = (intent or "").strip()
     if not intent:
         return None
-    c = _cfg()
+    c = _cfg_with(override)
     if not c["key"]:
         return None
     ck = f"{c['provider']}|{c['model']}|{template_name}|{intent}"

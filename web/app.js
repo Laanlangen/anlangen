@@ -4,12 +4,25 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 async function api(path, opts = {}) {
+  const headers = {'Content-Type':'application/json'};
+  // BYOK：模型调用带上浏览器本地保存的 Key（服务端不存，只有你自己付费）
+  const bk = myKey();
+  if (bk && path === '/api/expand') {
+    headers['X-LLM-Key'] = bk.key;
+    headers['X-LLM-Provider'] = bk.provider || 'deepseek';
+  }
   const r = await fetch(path, {
     method: opts.method || 'GET',
-    headers: {'Content-Type':'application/json'},
+    headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   return r.json();
+}
+/* 你的 Key 只存在这台设备的浏览器里，不上传、不落服务端 */
+const LLM_LS = 'anlangen.llm';
+function myKey() {
+  try { const d = JSON.parse(localStorage.getItem(LLM_LS) || 'null');
+        return d && d.key ? d : null; } catch (e) { return null; }
 }
 const status = (t) => { $('#status').textContent = t; };
 
@@ -72,15 +85,7 @@ async function loadLlmStatus() {
   const n = $('#llmNote'); if (!n) return;
   try {
     const s = await api('/api/llm/status');
-    n.textContent = s.available
-      ? ('模型：' + s.provider + ' / ' + s.model + (s.key_tail ? '（' + s.key_tail + '）' : ''))
-      : '模型：未配置（走规则词表）';
-    // 线上实例拒绝写入 key（防止拿到分享链接的人消耗你的额度），此时把入口藏起来
-    const box = document.querySelector('.llm-box');
-    if (box && s.can_config === false) {
-      box.hidden = true;
-      n.textContent += '　· 线上不存 Key，零消耗';
-    }
+    const bk = myKey();
     const sel = $('#llmProvider');
     if (sel && !sel.options.length && s.providers) {
       s.providers.forEach(p => {
@@ -88,33 +93,43 @@ async function loadLlmStatus() {
         o.value = p.id; o.textContent = p.label + ' · ' + p.model;
         sel.appendChild(o);
       });
-      sel.value = s.provider || 'deepseek';
+      sel.value = (bk && bk.provider) || s.provider || 'deepseek';
+    }
+    if (bk) {
+      n.textContent = '模型：用你自己的 Key（' + (bk.provider || 'deepseek') + '，浏览器本地，不计站主费用）';
+    } else if (s.available) {
+      n.textContent = '模型：站主已配 ' + s.provider + ' / ' + s.model;
+    } else {
+      n.textContent = '模型：未填 Key · 走规则词表（零消耗）';
     }
   } catch (e) { n.textContent = '模型：未知'; }
 }
 
-/* 模型接入：保存 key 后立刻用一句话实测，验证是真在跑还是降级 */
+/* 模型接入：Key 存在你这台设备的浏览器里，服务端不保存，花的是你自己的额度 */
 $('#btnLlmSave').addEventListener('click', async () => {
   const btn = $('#btnLlmSave'); const note = $('#llmSaveNote');
   const key = ($('#llmKey').value || '').trim();
   if (!key) { note.textContent = '先粘贴 Key'; return; }
-  btn.disabled = true; note.textContent = '保存中…';
+  localStorage.setItem(LLM_LS, JSON.stringify({key, provider: $('#llmProvider').value}));
+  $('#llmKey').value = '';
+  btn.disabled = true; note.textContent = '已存在本机浏览器，正在测试…';
   try {
-    const st = await api('/api/llm/config', {method:'POST',
-      body:{provider: $('#llmProvider').value, key}});
-    note.textContent = '已保存（' + st.provider + ' / ' + st.model + '），正在测试…';
     const r = await api('/api/expand', {method:'POST',
       body:{intent:'我想找浙江的国土空间规划实习，最好有截止时间', template:'实习'}});
     if (r.source === 'llm') {
-      note.textContent = '连接成功 · 模型返回 ' + (r.keywords || []).length + ' 个词';
+      note.textContent = '连接成功 · 返回 ' + (r.keywords || []).length + ' 个词（消耗的是你的额度）';
       $('#kw').value = (r.keywords || []).join(' ');
     } else {
-      note.textContent = '已保存，但调用失败（' + (r.note || '未知原因') + '），当前走规则词表';
+      note.textContent = 'Key 已存本地，但调用失败：' + (r.note || '未知原因');
     }
-    $('#llmKey').value = '';
     loadLlmStatus();
-  } catch (e) { note.textContent = '保存失败：' + esc(e); }
+  } catch (e) { note.textContent = '测试失败：' + esc(e); }
   finally { btn.disabled = false; }
+});
+$('#btnLlmClear') && $('#btnLlmClear').addEventListener('click', () => {
+  localStorage.removeItem(LLM_LS);
+  $('#llmSaveNote').textContent = '已清除本机 Key，恢复规则词表（零消耗）';
+  loadLlmStatus();
 });
 
 $('#btnDemo').addEventListener('click', async () => {

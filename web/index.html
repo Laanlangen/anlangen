@@ -67,15 +67,17 @@
     </div>
     <p class="note" style="margin-top:10px">「扩展关键词」把一句话翻成在圈定信源里要找的词——模型只负责理解，检索仍发生在你选的网站上。演示采集走内置样例、秒级出结果；真实采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页。</p>
     <details class="llm-box">
-      <summary>模型接入（填 Key 即生效，不必重新部署）</summary>
+      <summary>模型接入（可选 · Key 只存你自己的浏览器，不会花站主一分钱）</summary>
       <div class="row" style="margin-top:12px">
         <label><span>服务商</span><select id="llmProvider"></select></label>
-        <label class="wide"><span>API Key</span><input id="llmKey" type="password" placeholder="粘贴 Key，只写在本机 data/llm_config.json"></label>
+        <label class="wide"><span>你的 API Key</span><input id="llmKey" type="password" placeholder="粘贴你自己的 Key；只写进本机浏览器，服务端不保存"></label>
       </div>
       <div class="actions" style="margin-top:12px">
         <button id="btnLlmSave">保存并测试</button>
+        <button id="btnLlmClear">清除</button>
         <span class="note" id="llmSaveNote"></span>
       </div>
+      <p class="note" style="margin-top:8px">不填 Key 也能用：扩展关键词会走内置规则词表，结果是「词面扩展」而不是大模型理解；采集本身从不调用模型，永远零消耗。</p>
     </details>
     <div id="progress" class="progress" hidden>
       <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>

@@ -379,6 +379,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "intent 必填"}, 400)
                 return
             ip = self.client_address[0]
+            # BYOK：请求自带 key（浏览器本地保存）→ 花的是调用者自己的额度，与站主无关
+            byok = {
+                "key": (self.headers.get("X-LLM-Key") or "").strip(),
+                "provider": (self.headers.get("X-LLM-Provider") or "").strip(),
+                "model": (self.headers.get("X-LLM-Model") or "").strip(),
+            }
+            use_byok = bool(byok["key"])
+            if use_byok:
+                kws = llm.expand_keywords(intent, tname, override=byok)
+                if kws:
+                    self._json({"keywords": kws, "source": "llm", "byok": True,
+                                "model": llm._cfg_with(byok)["model"]})
+                else:
+                    from anlangen.pro import KeywordBorrow
+                    self._json({"keywords": KeywordBorrow().expand(intent), "source": "rule",
+                                "note": "你填的 Key 调用失败（额度/网络/模型名），已降级到规则词表"})
+                return
             allow, why = _llm_gate(ip) if llm.available() else (False, "")
             kws = None
             if allow:
