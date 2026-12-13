@@ -23,6 +23,7 @@ from anlangen.engine import Engine
 from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
+from anlangen import llm
 
 # 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
 PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8766))
@@ -155,6 +156,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/sources":
             self._json({"sources": [s.to_dict() for s in store.get_sources()]})
             return
+        if path == "/api/llm/status":
+            self._json(llm.status())
+            return
         if path == "/api/templates":
             builtin = [Template.internship().to_dict(), Template.business().to_dict(),
                        Template.policy().to_dict()]
@@ -277,6 +281,23 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             self._json(result)
+            return
+        if path == "/api/expand":
+            # 反客为主：把一句自然语言需求扩成「在圈定信源里该找什么」的词表
+            intent = (body.get("intent") or "").strip()
+            tname = (body.get("template") or "").strip()
+            if not intent:
+                self._json({"error": "intent 必填"}, 400)
+                return
+            kws = llm.expand_keywords(intent, tname)
+            if kws:
+                self._json({"keywords": kws, "source": "llm", "model": llm.status().get("model")})
+            else:
+                from anlangen.pro import KeywordBorrow
+                fallback = KeywordBorrow().expand(intent)
+                note = ("模型调用失败或超时，已降级到规则词表" if llm.available()
+                        else "未配置模型密钥，已用规则词表降级")
+                self._json({"keywords": fallback, "source": "rule", "note": note})
             return
         if path == "/api/profile/infer":
             text = body.get("text", "")

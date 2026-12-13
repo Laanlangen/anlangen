@@ -48,6 +48,34 @@ function runBody() {
   if (kw) body.keywords = kw.split(/\s+/);
   return body;
 }
+/* 反客为主：一句话需求 → 圈定信源内的检索词 */
+$('#btnExpand').addEventListener('click', async () => {
+  const intent = $('#intent').value.trim();
+  if (!intent) { status('先写一句需求'); $('#intent').focus(); return; }
+  const b = $('#btnExpand'); const old = b.textContent;
+  b.disabled = true; b.textContent = '扩展中…';
+  try {
+    const r = await api('/api/expand', {method:'POST', body:{intent, template: $('#tpl').value}});
+    const kws = r.keywords || [];
+    $('#kw').value = kws.join(' ');
+    status((r.source === 'llm' ? '模型扩展' : '规则降级') + ' · ' + kws.length + ' 词');
+    $('#llmNote').textContent = r.source === 'llm'
+      ? ('模型：' + (r.model || '已接入'))
+      : '模型：未配置，已用规则词表';
+  } catch (e) {
+    $('#result').innerHTML = '<p class="empty">扩展失败：' + esc(e) + '</p>';
+    status('扩展失败');
+  } finally { b.disabled = false; b.textContent = old; }
+});
+
+async function loadLlmStatus() {
+  const n = $('#llmNote'); if (!n) return;
+  try {
+    const s = await api('/api/llm/status');
+    n.textContent = s.available ? ('模型：' + s.provider + ' / ' + s.model) : '模型：未配置（走规则词表）';
+  } catch (e) { n.textContent = '模型：未知'; }
+}
+
 $('#btnDemo').addEventListener('click', async () => {
   const btn = $('#btnDemo'); btn.disabled = true; status('演示采集中');
   $('#progress').hidden = true;
@@ -382,6 +410,7 @@ if ($('#topoSpread')) $('#topoSpread').addEventListener('change', renderTopology
 (async function init() {
   await showTab(location.hash.slice(1) || 'run');
   await loadTemplates();
+  await loadLlmStatus();
   try { const l = await api('/api/latest'); if (l && l.intel && l.intel.length) render(l); } catch (e) {}
   await api('/api/health').then(r => status(r.ok ? '就绪' : '异常')).catch(() => status('未连接'));
 })();

@@ -55,12 +55,17 @@
       <label><span>模板</span><select id="tpl"></select></label>
       <label><span>关键词（可选）</span><input id="kw" placeholder="空格分隔"></label>
     </div>
+    <div class="row" style="margin-top:14px">
+      <label class="wide"><span>一句话需求（用它扩展关键词）</span><input id="intent" placeholder="例：我想找浙江的国土空间规划实习，最好有截止时间"></label>
+    </div>
     <div class="actions">
       <label class="check-label"><input type="checkbox" id="pro"> 专业层</label>
+      <button id="btnExpand">扩展关键词</button>
       <button id="btnDemo">演示采集</button>
       <button class="primary" id="btnRun">真实采集</button>
+      <span class="note" id="llmNote">模型：检测中…</span>
     </div>
-    <p class="note" style="margin-top:10px">演示采集走内置样例、秒级出结果；真实采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页。</p>
+    <p class="note" style="margin-top:10px">「扩展关键词」把一句话翻成在圈定信源里要找的词——模型只负责理解，检索仍发生在你选的网站上。演示采集走内置样例、秒级出结果；真实采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页。</p>
     <div id="progress" class="progress" hidden>
       <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
       <div class="prog-text" id="progText">准备中…</div>

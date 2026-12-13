@@ -163,6 +163,30 @@ python -m unittest discover -s tests -v
 
 ---
 
+## 大模型接入（反客为主 · 可选）
+
+反客为主不是"让模型上网搜"，而是把模型用在**理解一句自然语言需求**上——
+把它翻成"在这批圈定站点里该找什么"的词表，检索仍然只发生在你选的网站上。
+模型负责理解，边界由你划，检索由引擎在范围内完成。
+
+配置任意 OpenAI 兼容服务（DeepSeek / 智谱 / 通义 / Moonshot / 本地 Ollama）：
+
+    # 智谱 GLM-4-Flash（有免费额度，学生最省）
+    export ANLANGEN_LLM_PROVIDER=zhipu
+    export ANLANGEN_LLM_KEY=你的key
+
+    # 或 DeepSeek（便宜、中文稳）
+    export ANLANGEN_LLM_PROVIDER=deepseek
+    export ANLANGEN_LLM_KEY=你的key
+
+没配 key 时不会装作能用：接口明确返回 `"source": "rule"`，界面按钮旁显示
+「模型：未配置（走规则词表）」。配了但调用失败也会降级，并在返回里说明是
+「模型调用失败」而不是「未配置」——两种降级原因分开标注。
+
+对应接口：`POST /api/expand`（一句话需求 → 词表）、`GET /api/llm/status`（当前模型状态）。
+
+---
+
 ## 企业内部授权部署（第 5 级能力 · 私有交付）
 
 面向已协调的小型企业的内部工作人员：凭密钥在**事先约定的信源范围**内使用引擎，

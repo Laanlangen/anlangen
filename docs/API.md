@@ -46,6 +46,8 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/report` | 最近一份情报日报（Markdown） |
 | GET | `/api/audit` | 请求审计日志 |
 | GET | `/api/templates` | 内置模板列表 |
+| GET | `/api/llm/status` | 当前模型接入状态（provider / model / available） |
+| POST | `/api/expand` | 一句话需求 → 圈定信源内的检索词表（LLM 或规则降级） |
 
 启动：`python server.py`，默认 `http://127.0.0.1:8766`。
 
