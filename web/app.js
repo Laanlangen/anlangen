@@ -119,6 +119,35 @@ $('#btnExpand').addEventListener('click', async () => {
   } finally { b.disabled = false; b.textContent = old; }
 });
 
+/* 关键词借喻：用户停止输入 900ms 就调一次模型（用他自己的 Key），把词补全 */
+let BORROW_T = null, BORROW_BUSY = false;
+async function borrowKeywords(text) {
+  if (BORROW_BUSY) return;
+  const box = $('#kw');
+  const have = (box.value || '').split(/\s+/).filter(Boolean);
+  BORROW_BUSY = true;
+  try {
+    const r = await api('/api/expand', {method:'POST',
+      body:{intent: text, template: $('#tpl').value || ''}});
+    const more = (r.keywords || []).filter(k => k && !have.includes(k));
+    if (!more.length) return;
+    // 只追加，不覆盖用户已经打的词
+    box.value = have.concat(more).slice(0, 40).join(' ');
+    const tag = r.source === 'llm' ? ('模型借喻 +' + more.length + ' 词')
+                                   : ('规则补全 +' + more.length + ' 词');
+    status(tag);
+    const n = $('#llmNote');
+    if (n && r.source === 'llm') n.textContent = '模型：' + (r.model || '已接入');
+  } catch (e) { /* 静默：补全失败不影响手打 */ }
+  finally { BORROW_BUSY = false; }
+}
+if ($('#kw')) $('#kw').addEventListener('input', () => {
+  clearTimeout(BORROW_T);
+  const v = $('#kw').value.trim();
+  if (v.length < 2) return;
+  BORROW_T = setTimeout(() => borrowKeywords(v), 900);
+});
+
 async function loadLlmStatus() {
   const n = $('#llmNote'); if (!n) return;
   try {
@@ -185,25 +214,44 @@ $('#btnRun').addEventListener('click', async () => {
   const btn = $('#btnRun');
   const body = runBody();
   body.label = ($('#jobLabel').value || '').trim() || ('任务 ' + (($('#tpl').value || '采集')));
-  btn.disabled = true; status('启动中');
+  btn.disabled = true;
+  // 只写了需求、没填关键词：先让模型把词补出来，再正式采集
+  const intent = ($('#intent').value || '').trim();
+  if (!body.keywords && intent) {
+    status('按需求扩展关键词…');
+    await borrowKeywords(intent);
+    const got = ($('#kw').value || '').split(/\s+/).filter(Boolean);
+    if (got.length) { body.keywords = got; status('已扩展 ' + got.length + ' 个词，开始采集'); }
+  }
+  status('启动中');
   try {
     const started = await api('/api/run/async', {method:'POST', body});
-    if (!started.started) { status(started.error || '启动失败'); return; }
+    if (!started.started) {
+      status(started.error || '启动失败');
+      if (started.need_sources) { await loadSources(); showTab('sites'); }
+      return;
+    }
     status('已启动「' + started.label + '」');
+    localStorage.setItem('anlangen.ran', '1'); LAST_RUN = true; syncGuide();
     await pollTasks();
   } catch (e) { status('启动出错'); }
   finally { btn.disabled = false; }
 });
 
 /* 任务列表：多个领域并行，各自一条进度 */
-let TASK_TIMER = null;
+let TASK_TIMER = null, TOPO_TICK = 0;
 async function pollTasks() {
   clearTimeout(TASK_TIMER);
   let s;
   try { s = await api('/api/run/status'); } catch (e) { TASK_TIMER = setTimeout(pollTasks, 3000); return; }
   const tasks = s.tasks || [];
+  setFetching(s.fetching || []);
+  // 采集进行中：镜像页跟着刷新节点状态（每 ~10 秒一次，别把球体一直重置）
+  TOPO_TICK = (TOPO_TICK + 1) % 5;
+  if ($('#panel-mirror').classList.contains('active') && TOPO_TICK === 0) loadTopology();
   if (!tasks.length) {
-    $('#taskList').innerHTML = '<p class="empty">还没有任务。填一个领域名，点「真实采集」就开始。</p>';
+    setFetching([]);
+    $('#taskList').innerHTML = '<p class="empty">还没有任务。圈定信源、写一句需求，点「正式采集」就开始。</p>';
     $('#taskNote').textContent = '可同时开多个领域';
     return;
   }
@@ -229,8 +277,10 @@ async function pollTasks() {
   }));
   if (runningN) TASK_TIMER = setTimeout(pollTasks, 2000);
   else {
-    // 全部结束后把最新一次结果铺到下面
+    setFetching([]);
+    // 全部结束后把最新一次结果铺到下面，并把拓扑的抓取状态刷新掉
     try { const r = await api('/api/latest'); if (r && r.intel) render(r); } catch (e) {}
+    if ($('#panel-mirror').classList.contains('active')) loadTopology();
   }
 }
 $('#btnTaskClear').addEventListener('click', async () => {
@@ -242,19 +292,26 @@ $('#btnTaskClear').addEventListener('click', async () => {
 async function loadCrowd() {
   const d = await api('/api/crowd');
   const st = d.stats || {};
+  const lock = $('#crowdLocked');
+  if (d.locked) {
+    const head = document.querySelector('.crowd-head');
+    if (head) head.hidden = true;
+    if (lock) {
+      lock.hidden = false;
+      lock.innerHTML = '<b>热度榜仅站主可见</b><p>你带进信源的网站计到自己的账上：目前 '
+        + ((d.mine && (d.mine.sites || d.mine.adds)) || 0)
+        + ' 个。想看全站汇总，用站主令牌打开 /admin。</p>';
+    }
+    $('#crowdList').innerHTML = '';
+    return;
+  }
+  if (lock) lock.hidden = true;
+  const head = document.querySelector('.crowd-head');
+  if (head) head.hidden = false;
   $('#crowdSites').textContent = st.sites || 0;
   $('#crowdAdds').textContent = st.adds || 0;
   $('#crowdVisitors').textContent = st.visitors || 0;
   const items = d.items || [];
-  try {
-    const u = await api('/api/usage');
-    const ev = (u.events || []).map(e => e.kind + ' ' + e.n).join(' · ') || '暂无动作';
-    const day = (u.daily || [])[0];
-    $('#crowdList').insertAdjacentHTML('beforebegin',
-      '<p class="note">使用统计：共 ' + (u.visitors || 0) + ' 个设备访问过；'
-      + (day ? '今天 ' + day.v + ' 个设备 / ' + day.e + ' 次操作；' : '')
-      + '动作：' + esc(ev) + '</p>');
-  } catch (e) {}
   $('#crowdList').innerHTML = items.map((x, i) =>
     '<div class="site-item"><div class="site-main"><b>' + (i + 1) + '. ' + esc(x.host || x.url) + '</b>'
     + '<span class="site-url">' + esc(x.url) + '</span>'
@@ -581,17 +638,25 @@ $('#btnImportPicked').addEventListener('click', async () => {
   const btn = $('#btnImportPicked'); btn.disabled = true; status('导入中');
   try {
     const d = await api('/api/sites/import', {method:'POST', body:{urls}});
-    status('已导入 ' + d.added + ' 个');
-    $('#siteNote').textContent = '已导入 ' + d.added + ' 个（选中 ' + urls.length + ' 个）';
+    status('已加入信源 ' + d.added + ' 个');
+    $('#siteNote').textContent = '已加入信源 ' + d.added + ' 个（共 ' + d.total_sources + ' 个）';
+    SRC_N = d.total_sources || SRC_N + d.added; syncGuide();
   } catch (e) { status('导入失败'); }
   finally { btn.disabled = false; }
+});
+$('#btnPickFiltered').addEventListener('click', () => {
+  const boxes = $$('.sitePick');
+  const allOn = boxes.length && boxes.every(c => c.checked);
+  boxes.forEach(c => { c.checked = !allOn; });
+  status((allOn ? '已取消 ' : '已勾选 ') + boxes.length + ' 个');
 });
 $('#btnImportAll').addEventListener('click', async () => {
   const btn = $('#btnImportAll'); btn.disabled = true; status('导入中');
   try {
     const d = await api('/api/sites/import', {method:'POST', body:{}});
-    status('已导入 ' + d.added + ' 个');
-    $('#siteNote').textContent = '已导入 ' + d.added + ' 个 · 信源共 ' + d.total_sources + ' 个'
+    status('已加入信源 ' + d.added + ' 个');
+    SRC_N = d.total_sources || SRC_N; syncGuide();
+    $('#siteNote').textContent = '已加入信源 ' + d.added + ' 个 · 信源共 ' + d.total_sources + ' 个'
       + (d.skipped_unreachable ? ' · 跳过直连不可达 ' + d.skipped_unreachable + ' 个' : '')
       + (d.skipped_excluded ? ' · 跳过盗版站 ' + d.skipped_excluded + ' 个' : '');
   } catch (e) { status('导入失败'); }
@@ -607,18 +672,25 @@ $('#btnAdd').addEventListener('click', async () => {
   $('#srcUrl').value = ''; status('已添加'); await loadSources();
 });
 
+let SRC_N = 0;
 async function loadSources() {
   const d = await api('/api/sources');
   const list = d.sources || [];
+  SRC_N = list.length;
   $('#srcCount').textContent = list.length;
   const onN = list.filter(s => s.enabled !== false).length;
-  $('#srcBulkNote').textContent = '已启用 ' + onN + ' / ' + list.length;
+  $('#srcBulkNote').textContent = list.length ? ('已启用 ' + onN + ' / ' + list.length) : '';
+  const emp = $('#srcEmpty');
+  if (emp) emp.innerHTML = list.length ? '' :
+    '<p class="empty">信源现在是空的。采集只会访问你圈定的网站，所以先去网站库挑几个。</p>';
+  $$('#panel-sources .bulkBtn').forEach(b => { b.hidden = !list.length; });
+  syncGuide();
   $('#srcList').innerHTML = list.map(s =>
     '<div class="list-item"><label class="pick"><input type="checkbox" class="srcPick" value="' + esc(s.url) + '"></label>'
     + '<div><div>' + esc(s.url) + '</div><div class="m">' + esc(s.category) + '　' + esc(s.orientation)
     + (s.enabled === false ? '　已停用' : '') + '</div></div>'
     + '<button data-u="' + esc(s.url) + '">移除</button></div>'
-  ).join('') || '<p class="empty">无信源</p>';
+  ).join('');
   $$('#srcList button').forEach(b => b.addEventListener('click', async () => {
     await api('/api/sources?url=' + encodeURIComponent(b.dataset.u), {method:'DELETE'});
     await loadSources();
@@ -634,7 +706,13 @@ $$('.bulkBtn').forEach(b => b.addEventListener('click', async () => {
   await loadSources();
 }));
 
-async function loadReport() { const r = await api('/api/report'); $('#reportView').textContent = r.report || '暂无'; }
+async function loadReport() {
+  const r = await api('/api/report');
+  const md = (r.report || '').trim();
+  const empty = $('#reportEmpty'), view = $('#reportView');
+  if (!md) { if (empty) empty.hidden = false; if (view) { view.hidden = true; view.textContent = ''; } }
+  else { if (empty) empty.hidden = true; if (view) { view.hidden = false; view.textContent = md; } }
+}
 async function loadAudit() {
   const r = await api('/api/audit');
   $('#auditView').innerHTML = (r.audit || []).slice().reverse().map(a =>
@@ -695,6 +773,10 @@ function renderTopology() {
       }
     });
   }
+
+  const view = $('#topoView') ? $('#topoView').value : 'sphere';
+  if (view === 'sphere') { renderSphere(nodes, spread); return; }
+  stopSphere();
 
   const W = 760, CX = W / 2, CY = W / 2, R = 232 * spread;
   const cats = [];
@@ -839,8 +921,201 @@ function bindTopoTip() {
   });
 }
 
+/* ---------------- 球体拓扑：网站铺在球面，观测者在球心 ---------------- */
+let FETCHING = new Set();
+let SPHERE = { timer: null, yaw: 0.7, pitch: -0.32, drag: null, nodes: [], spread: 1 };
+
+function stopSphere() {
+  if (SPHERE.timer) { clearInterval(SPHERE.timer); SPHERE.timer = null; }
+}
+
+function renderSphere(nodes, spread) {
+  const svg = $('#topoSvg');
+  if (!svg) return;
+  SPHERE.nodes = nodes;
+  SPHERE.spread = spread || 1;
+  stopSphere();
+
+  const W = 760, CX = W / 2, CY = W / 2;
+  const n = Math.max(nodes.length, 1);
+  // 斐波那契球面：点分布均匀，不会在极地挤成一团
+  const GA = Math.PI * (3 - Math.sqrt(5));
+  nodes.forEach((node, i) => {
+    const y = 1 - (i / Math.max(n - 1, 1)) * 2;
+    const rr = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = GA * i;
+    node._p = { x: Math.cos(th) * rr, y: y, z: Math.sin(th) * rr };
+  });
+
+  const R = 250 * SPHERE.spread, F = 880;
+
+  function project(p) {
+    const cy = Math.cos(SPHERE.yaw), sy = Math.sin(SPHERE.yaw);
+    const x1 = p.x * cy + p.z * sy;
+    const z1 = -p.x * sy + p.z * cy;
+    const cp = Math.cos(SPHERE.pitch), sp = Math.sin(SPHERE.pitch);
+    const y2 = p.y * cp - z1 * sp;
+    const z2 = p.y * sp + z1 * cp;
+    const k = F / (F - z2 * R);
+    return { x: CX + x1 * R * k, y: CY + y2 * R * k, z: z2, k: k };
+  }
+
+  function draw() {
+    const parts = [];
+    // 经线纬线：给球一个体积感
+    for (let m = 0; m < 3; m++) {
+      const ang = m * Math.PI / 3;
+      let d = '';
+      for (let t = 0; t <= 64; t++) {
+        const a = t / 64 * Math.PI * 2;
+        const p = project({ x: Math.cos(a) * Math.cos(ang), y: Math.sin(a),
+                            z: Math.cos(a) * Math.sin(ang) });
+        d += (t ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1);
+      }
+      parts.push('<path class="ring-faint" fill="none" d="' + d + 'Z"/>');
+    }
+    for (const lat of [-0.62, 0, 0.62]) {
+      const rr = Math.sqrt(1 - lat * lat);
+      let d = '';
+      for (let t = 0; t <= 64; t++) {
+        const a = t / 64 * Math.PI * 2;
+        const p = project({ x: Math.cos(a) * rr, y: lat, z: Math.sin(a) * rr });
+        d += (t ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1);
+      }
+      parts.push('<path class="ring-faint" fill="none" d="' + d + 'Z"/>');
+    }
+
+    const now = Date.now();
+    const drawn = SPHERE.nodes.map(nd => {
+      const q = project(nd._p);
+      return { nd: nd, q: q };
+    }).sort((a, b) => a.q.z - b.q.z);   // 远的先画，近的盖在上面
+
+    drawn.forEach(({ nd, q }) => {
+      const src = nd.src;
+      let fresh = false;
+      if (src && src.last_seen) {
+        const ts = Date.parse(src.last_seen);
+        if (!isNaN(ts) && now - ts < 864e5) fresh = true;
+      }
+      let cls = 'node ';
+      if (nd.on) cls += fresh ? 'n-fresh' : (src && src.last_seen ? 'n-on' : 'n-on-empty');
+      else cls += 'n-off';
+      const depth = (q.z + 1) / 2;                   // 0 远 → 1 近
+      const base = nd.on ? 5.2 : 3.4;
+      const r = Math.max(1.6, base * q.k);
+      const op = nd.on ? (0.62 + depth * 0.38) : (0.30 + depth * 0.42);
+      parts.push('<circle class="' + cls + '" data-u="' + esc(nd.url) + '" data-n="' + esc(nd.name) +
+        '" data-c="' + esc(nd.cat) + '" data-o="' + esc(src ? (src.orientation || '') : '') +
+        '" data-ls="' + esc(src && src.last_seen ? src.last_seen : '') +
+        '" cx="' + q.x.toFixed(1) + '" cy="' + q.y.toFixed(1) + '" r="' + r.toFixed(1) +
+        '" style="opacity:' + op.toFixed(2) + '"/>');
+      if (nd.on && q.k > 1.06) {
+        parts.push('<text class="orient" x="' + (q.x + r + 3).toFixed(1) + '" y="' +
+          (q.y + 3).toFixed(1) + '" style="opacity:' + (op * 0.9).toFixed(2) + '">' +
+          esc(orientAbbr(src && src.orientation)) + '</text>');
+      }
+    });
+
+    // 球心的观测者
+    const core = 40;
+    parts.push('<circle class="me-glow" cx="' + CX + '" cy="' + CY + '" r="' + (core + 26) + '"/>');
+    parts.push('<circle class="me-core" cx="' + CX + '" cy="' + CY + '" r="' + core + '"/>');
+    parts.push('<text class="me-text" x="' + CX + '" y="' + (CY - 2) + '" text-anchor="middle">你</text>');
+    parts.push('<text class="me-sub" x="' + CX + '" y="' + (CY + 17) + '" text-anchor="middle">球心 · 观测者</text>');
+
+    svg.innerHTML = parts.join('');
+    paintFetching();
+    bindTopoTip();
+  }
+
+  draw();
+  SPHERE.timer = setInterval(() => {
+    if (SPHERE.drag || document.hidden) return;
+    SPHERE.yaw += 0.0032;
+    draw();
+  }, 60);
+
+  // 拖拽旋转 + 滚轮缩放
+  const box = svg.parentElement;
+  svg.style.cursor = 'grab';
+  svg.onpointerdown = (ev) => {
+    SPHERE.drag = { x: ev.clientX, y: ev.clientY };
+    svg.style.cursor = 'grabbing';
+    if (svg.setPointerCapture) { try { svg.setPointerCapture(ev.pointerId); } catch (e) {} }
+  };
+  svg.onpointermove = (ev) => {
+    if (!SPHERE.drag) return;
+    SPHERE.yaw += (ev.clientX - SPHERE.drag.x) * 0.008;
+    SPHERE.pitch = Math.max(-1.3, Math.min(1.3, SPHERE.pitch + (ev.clientY - SPHERE.drag.y) * 0.006));
+    SPHERE.drag = { x: ev.clientX, y: ev.clientY };
+    draw();
+  };
+  const up = () => { SPHERE.drag = null; svg.style.cursor = 'grab'; };
+  svg.onpointerup = up; svg.onpointerleave = up;
+  if (!svg._wheel) {
+    svg._wheel = true;
+    svg.addEventListener('wheel', (ev) => {
+      if ($('#topoView') && $('#topoView').value !== 'sphere') return;
+      ev.preventDefault();
+      SPHERE.spread = Math.max(0.6, Math.min(1.8, SPHERE.spread + (ev.deltaY > 0 ? -0.08 : 0.08)));
+      renderTopology();
+    }, {passive: false});
+  }
+
+  const onN = nodes.filter(x => x.on).length;
+  const note = $('#topoNote');
+  if (note) {
+    note.textContent = '球面 ' + nodes.length + ' 个网站，已圈定 ' + onN + ' 个'
+      + (FETCHING.size ? '　正在抓取 ' + FETCHING.size + ' 个' : '');
+  }
+}
+
+/* 正在抓取的节点：亮脉冲（平铺与球体共用） */
+function paintFetching() {
+  $$('#topoSvg .node').forEach(el => {
+    el.classList.toggle('n-fetch', FETCHING.has(el.dataset.u));
+  });
+}
+function setFetching(urls) {
+  const next = new Set(urls || []);
+  const same = next.size === FETCHING.size && [...next].every(u => FETCHING.has(u));
+  FETCHING = next;
+  if (!same) paintFetching();
+}
+
 if ($('#topoScope')) $('#topoScope').addEventListener('change', renderTopology);
 if ($('#topoSpread')) $('#topoSpread').addEventListener('change', renderTopology);
+if ($('#topoView')) $('#topoView').addEventListener('change', () => { stopSphere(); renderTopology(); });
+
+/* ---------------- 上手引导：三步走完就自动收起 ---------------- */
+let LAST_RUN = localStorage.getItem('anlangen.ran') === '1';
+function syncGuide() {
+  const g = $('#guide');
+  if (!g) return;
+  if (localStorage.getItem('anlangen.guide') === 'off') { g.hidden = true; return; }
+  g.hidden = false;
+  const s1 = SRC_N > 0, s3 = LAST_RUN;
+  $$('#guide .gs').forEach(el => {
+    const n = +el.dataset.step;
+    el.classList.toggle('done', n === 1 ? s1 : n === 2 ? s1 : s3);
+  });
+  const now = $('#guideNow');
+  if (now) now.textContent = !s1
+    ? '现在：还没圈定信源（0 个）——采集不会空跑，先去网站库挑。'
+    : (!s3 ? '现在：已圈定 ' + SRC_N + ' 个信源，写一句需求就能正式采集。'
+           : '现在：已圈定 ' + SRC_N + ' 个信源，最近跑过一次。');
+}
+if ($('#guideHide')) $('#guideHide').addEventListener('click', () => {
+  localStorage.setItem('anlangen.guide', 'off'); syncGuide();
+});
+if ($('#guideToSites')) $('#guideToSites').addEventListener('click', () => showTab('sites'));
+if ($('#guideToSources')) $('#guideToSources').addEventListener('click', () => showTab('sources'));
+if ($('#guideToRun')) $('#guideToRun').addEventListener('click', () => {
+  $('#intent').focus(); window.scrollTo({top: 0, behavior: 'smooth'});
+});
+if ($('#srcGoLib')) $('#srcGoLib').addEventListener('click', () => showTab('sites'));
+if ($('#btnReportGo')) $('#btnReportGo').addEventListener('click', () => showTab('run'));
 
 /* 初始化 */
 (async function init() {
@@ -848,6 +1123,11 @@ if ($('#topoSpread')) $('#topoSpread').addEventListener('change', renderTopology
   await showTab(location.hash.slice(1) || 'run');
   await loadTemplates();
   await loadLlmStatus();
+  try {
+    const d = await api('/api/sources');
+    SRC_N = (d.sources || []).length;
+  } catch (e) {}
+  syncGuide();
   try { const l = await api('/api/latest'); if (l && l.intel && l.intel.length) render(l); } catch (e) {}
   await api('/api/health').then(r => status(r.ok ? '就绪' : '异常')).catch(() => status('未连接'));
 })();

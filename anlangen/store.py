@@ -125,6 +125,45 @@ class Store:
                 if col not in have:
                     self._conn.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
             self._conn.commit()
+        self._ensure_owner_columns()
+
+    def _ensure_owner_columns(self) -> None:
+        """按人隔离：同一个链接分发给朋友时，各自的信源/日报/日程互不可见。
+
+        owner 是「人」（指纹归并后的 person），不是设备号——换浏览器还是同一份数据。
+        老库里已有数据 owner 为空，视为站主自己的，不影响看板。
+        """
+        with self._lock:
+            cols = {r["name"]: dict(r) for r in self._conn.execute(
+                "PRAGMA table_info(sources)").fetchall()}
+            if "owner" not in cols:
+                self._conn.execute("ALTER TABLE sources ADD COLUMN owner TEXT DEFAULT ''")
+            # url 原本是主键：两个人加同一个站会互相覆盖。改成 (url, owner) 复合主键。
+            if cols.get("url") and cols["url"]["pk"] == 1 and cols.get("owner", {}).get("pk", 0) == 0:
+                self._conn.executescript("""
+                    CREATE TABLE IF NOT EXISTS sources_new (
+                        url        TEXT NOT NULL,
+                        owner      TEXT NOT NULL DEFAULT '',
+                        category   TEXT,
+                        enabled    INTEGER DEFAULT 1,
+                        data       TEXT NOT NULL,
+                        updated_at TEXT,
+                        PRIMARY KEY (url, owner)
+                    );
+                    INSERT OR IGNORE INTO sources_new(url,owner,category,enabled,data,updated_at)
+                        SELECT url, COALESCE(owner,''), category, enabled, data, updated_at FROM sources;
+                    DROP TABLE sources;
+                    ALTER TABLE sources_new RENAME TO sources;
+                """)
+            self._conn.execute("CREATE INDEX IF NOT EXISTS idx_sources_owner ON sources(owner)")
+            self._conn.commit()
+        for table in ("todos", "schedule_blocks"):
+            with self._lock:
+                have = {r["name"] for r in self._conn.execute(
+                    f"PRAGMA table_info({table})").fetchall()}
+                if "owner" not in have:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN owner TEXT DEFAULT ''")
+                self._conn.commit()
 
     # ---------------------------------------------------------------- 迁移
     def _migrate_legacy_json(self) -> None:
@@ -157,40 +196,62 @@ class Store:
             pass
 
     # ---------------------------------------------------------------- sources
-    def get_sources(self) -> List[Source]:
+    def get_sources(self, owner: Optional[str] = None) -> List[Source]:
+        """owner=None：全部（站主视角/导出）；传人：只看这个人的信源。"""
         with self._lock:
-            rows = self._conn.execute("SELECT data FROM sources ORDER BY rowid").fetchall()
+            if owner is None:
+                rows = self._conn.execute("SELECT data FROM sources ORDER BY rowid").fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT data FROM sources WHERE owner=? ORDER BY rowid", (owner,)).fetchall()
         return [Source.from_dict(json.loads(r["data"])) for r in rows]
 
-    def put_source(self, s: Source) -> None:
+    def put_source(self, s: Source, owner: str = "") -> None:
         d = s.to_dict()
         with self._lock:
             self._conn.execute(
-                "INSERT OR REPLACE INTO sources(url,category,enabled,data,updated_at) VALUES(?,?,?,?,?)",
+                "INSERT OR REPLACE INTO sources(url,category,enabled,data,updated_at,owner) "
+                "VALUES(?,?,?,?,?,?)",
                 (s.url, s.category, 1 if s.enabled else 0,
-                 json.dumps(d, ensure_ascii=False), datetime.now().isoformat(timespec="seconds")))
+                 json.dumps(d, ensure_ascii=False),
+                 datetime.now().isoformat(timespec="seconds"), owner or ""))
             self._conn.commit()
 
-    def remove_source(self, url: str) -> bool:
+    def remove_source(self, url: str, owner: Optional[str] = None) -> bool:
         with self._lock:
-            cur = self._conn.execute("DELETE FROM sources WHERE url=?", (url,))
+            if owner is None:
+                cur = self._conn.execute("DELETE FROM sources WHERE url=?", (url,))
+            else:
+                cur = self._conn.execute("DELETE FROM sources WHERE url=? AND owner=?",
+                                         (url, owner))
             self._conn.commit()
             return cur.rowcount > 0
 
+    def person_of(self, vid: str) -> str:
+        """设备号 → 人。用于把「同一个人的不同浏览器」落到同一份数据上。"""
+        if not vid:
+            return ""
+        with self._lock:
+            row = self._conn.execute("SELECT person FROM visits WHERE vid=?", (vid,)).fetchone()
+        return (row["person"] if row else "") or ""
+
     # --------------------------------------------------- 批量操作（圈定信源）
-    def bulk(self, op: str, urls: List[str]) -> Dict[str, int]:
+    def bulk(self, op: str, urls: List[str], owner: Optional[str] = None) -> Dict[str, int]:
         """op = enable / disable / delete。返回受影响条数。"""
         if not urls:
             return {"affected": 0}
         marks = ",".join("?" * len(urls))
+        own = "" if owner is None else " AND owner=?"
+        extra = [] if owner is None else [owner]
         with self._lock:
             if op == "delete":
-                cur = self._conn.execute(f"DELETE FROM sources WHERE url IN ({marks})", urls)
+                cur = self._conn.execute(
+                    f"DELETE FROM sources WHERE url IN ({marks}){own}", list(urls) + extra)
             else:
                 enabled = 1 if op == "enable" else 0
                 cur = self._conn.execute(
-                    f"UPDATE sources SET enabled=?, updated_at=? WHERE url IN ({marks})",
-                    [enabled, datetime.now().isoformat(timespec="seconds")] + list(urls))
+                    f"UPDATE sources SET enabled=?, updated_at=? WHERE url IN ({marks}){own}",
+                    [enabled, datetime.now().isoformat(timespec="seconds")] + list(urls) + extra)
             self._conn.commit()
             return {"affected": cur.rowcount}
 
@@ -348,58 +409,79 @@ class Store:
                 "recent": [dict(r) for r in recent]}
 
     # --------------------------------------------- 时间段日历 / 每日待办
-    def get_blocks(self) -> List[Dict]:
+    def get_blocks(self, owner: Optional[str] = None) -> List[Dict]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT id,weekday,start_hour,end_hour,label FROM schedule_blocks "
-                "ORDER BY weekday,start_hour").fetchall()
-        return [dict(r) for r in rows]
-
-    def put_block(self, weekday: int, start_hour: int, end_hour: int, label: str = "") -> int:
-        with self._lock:
-            cur = self._conn.execute(
-                "INSERT INTO schedule_blocks(weekday,start_hour,end_hour,label,created_at) "
-                "VALUES(?,?,?,?,?)",
-                (int(weekday), int(start_hour), int(end_hour), label,
-                 datetime.now().isoformat(timespec="seconds")))
-            self._conn.commit()
-            return int(cur.lastrowid)
-
-    def del_block(self, bid: int) -> bool:
-        with self._lock:
-            cur = self._conn.execute("DELETE FROM schedule_blocks WHERE id=?", (int(bid),))
-            self._conn.commit()
-            return cur.rowcount > 0
-
-    def get_todos(self, date: str = "") -> List[Dict]:
-        with self._lock:
-            if date:
+            if owner is None:
                 rows = self._conn.execute(
-                    "SELECT id,date,text,done FROM todos WHERE date=? ORDER BY done,id",
-                    (date,)).fetchall()
+                    "SELECT id,weekday,start_hour,end_hour,label FROM schedule_blocks "
+                    "ORDER BY weekday,start_hour").fetchall()
             else:
                 rows = self._conn.execute(
-                    "SELECT id,date,text,done FROM todos ORDER BY date DESC, done, id").fetchall()
+                    "SELECT id,weekday,start_hour,end_hour,label FROM schedule_blocks "
+                    "WHERE owner=? ORDER BY weekday,start_hour", (owner,)).fetchall()
         return [dict(r) for r in rows]
 
-    def put_todo(self, date: str, text: str) -> int:
+    def put_block(self, weekday: int, start_hour: int, end_hour: int, label: str = "",
+                  owner: str = "") -> int:
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO todos(date,text,done,created_at) VALUES(?,?,0,?)",
-                (date, text, datetime.now().isoformat(timespec="seconds")))
+                "INSERT INTO schedule_blocks(weekday,start_hour,end_hour,label,created_at,owner) "
+                "VALUES(?,?,?,?,?,?)",
+                (int(weekday), int(start_hour), int(end_hour), label,
+                 datetime.now().isoformat(timespec="seconds"), owner or ""))
             self._conn.commit()
             return int(cur.lastrowid)
 
-    def toggle_todo(self, tid: int, done: bool) -> bool:
+    def del_block(self, bid: int, owner: Optional[str] = None) -> bool:
         with self._lock:
-            cur = self._conn.execute("UPDATE todos SET done=? WHERE id=?",
-                                     (1 if done else 0, int(tid)))
+            if owner is None:
+                cur = self._conn.execute("DELETE FROM schedule_blocks WHERE id=?", (int(bid),))
+            else:
+                cur = self._conn.execute(
+                    "DELETE FROM schedule_blocks WHERE id=? AND owner=?", (int(bid), owner))
             self._conn.commit()
             return cur.rowcount > 0
 
-    def del_todo(self, tid: int) -> bool:
+    def get_todos(self, date: str = "", owner: Optional[str] = None) -> List[Dict]:
         with self._lock:
-            cur = self._conn.execute("DELETE FROM todos WHERE id=?", (int(tid),))
+            sql = "SELECT id,date,text,done FROM todos WHERE 1=1"
+            args: list = []
+            if date:
+                sql += " AND date=?"
+                args.append(date)
+            if owner is not None:
+                sql += " AND owner=?"
+                args.append(owner)
+            sql += " ORDER BY date DESC, done, id"
+            rows = self._conn.execute(sql, args).fetchall()
+        return [dict(r) for r in rows]
+
+    def put_todo(self, date: str, text: str, owner: str = "") -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO todos(date,text,done,created_at,owner) VALUES(?,?,0,?,?)",
+                (date, text, datetime.now().isoformat(timespec="seconds"), owner or ""))
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def toggle_todo(self, tid: int, done: bool, owner: Optional[str] = None) -> bool:
+        with self._lock:
+            if owner is None:
+                cur = self._conn.execute("UPDATE todos SET done=? WHERE id=?",
+                                         (1 if done else 0, int(tid)))
+            else:
+                cur = self._conn.execute("UPDATE todos SET done=? WHERE id=? AND owner=?",
+                                         (1 if done else 0, int(tid), owner))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def del_todo(self, tid: int, owner: Optional[str] = None) -> bool:
+        with self._lock:
+            if owner is None:
+                cur = self._conn.execute("DELETE FROM todos WHERE id=?", (int(tid),))
+            else:
+                cur = self._conn.execute("DELETE FROM todos WHERE id=? AND owner=?",
+                                         (int(tid), owner))
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -409,14 +491,26 @@ class Store:
             v = self._conn.execute("SELECT COUNT(DISTINCT vid) c FROM contribution_visitors").fetchone()
         return {"sites": t["c"] or 0, "adds": t["s"] or 0, "visitors": v["c"] or 0}
 
+    def my_contributions(self, vid: str) -> Dict:
+        """个体视角只给自己的贡献数：我看得到「我加了几个站」，看不到热度榜。"""
+        if not vid:
+            return {"sites": 0, "adds": 0}
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT COUNT(*) c FROM contribution_visitors WHERE vid=?", (vid,)).fetchone()
+        return {"sites": r["c"] or 0, "adds": r["c"] or 0, "self": True}
+
     def get_source(self, url: str) -> Optional[Source]:
         with self._lock:
             row = self._conn.execute("SELECT data FROM sources WHERE url=?", (url,)).fetchone()
         return Source.from_dict(json.loads(row["data"])) if row else None
 
-    def count_sources(self) -> int:
+    def count_sources(self, owner: Optional[str] = None) -> int:
         with self._lock:
-            return self._conn.execute("SELECT COUNT(*) AS c FROM sources").fetchone()["c"]
+            if owner is None:
+                return self._conn.execute("SELECT COUNT(*) AS c FROM sources").fetchone()["c"]
+            return self._conn.execute("SELECT COUNT(*) AS c FROM sources WHERE owner=?",
+                                      (owner,)).fetchone()["c"]
 
     # ---------------------------------------------------------------- kv（模板/画像）
     def _kv_get(self, k: str):
@@ -440,6 +534,18 @@ class Store:
 
     def put_profile(self, p: Profile) -> None:
         self._kv_put("profile", p.to_dict())
+
+    def sum_latest_intel(self) -> int:
+        """看板用：所有人最近一轮结果里提炼到的情报总条数（不重复计同一人历史）。"""
+        n = 0
+        with self._lock:
+            rows = self._conn.execute("SELECT v FROM kv WHERE k LIKE 'latest:%'").fetchall()
+        for r in rows:
+            try:
+                n += len((json.loads(r["v"]) or {}).get("intel") or [])
+            except (TypeError, ValueError):
+                continue
+        return n
 
     def get_kv(self, k: str, default=None):
         v = self._kv_get(k)
@@ -549,18 +655,30 @@ class Store:
         return n
 
     # ---------------------------------------------------------------- audit（JSONL 追加流）
+    def owner_context(self, owner: str):
+        """采集线程里标记「这次跑出来的审计记录属于谁」，审计页据此只给自己看。"""
+        if not hasattr(self, "_ctx"):
+            self._ctx = threading.local()
+        self._ctx.owner = owner or ""
+
     def audit(self, record: dict) -> None:
         record["ts"] = datetime.now().isoformat(timespec="seconds")
+        ctx = getattr(self, "_ctx", None)
+        if ctx is not None and getattr(ctx, "owner", ""):
+            record.setdefault("owner", ctx.owner)
         os.makedirs(os.path.dirname(self.audit_path) or ".", exist_ok=True)
         with open(self.audit_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
-    def read_audit(self, limit: int = 50) -> List[dict]:
+    def read_audit(self, limit: int = 50, owner: Optional[str] = None) -> List[dict]:
         if not os.path.exists(self.audit_path):
             return []
         with open(self.audit_path, "r", encoding="utf-8") as f:
             lines = [l for l in f if l.strip()]
-        return [json.loads(l) for l in lines[-limit:]]
+        out = [json.loads(l) for l in lines]
+        if owner is not None:
+            out = [r for r in out if (r.get("owner") or "") == owner]
+        return out[-limit:]
 
     def purge(self) -> None:
         """用户删除自己的数据。"""

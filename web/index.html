@@ -52,11 +52,27 @@
 
 <main>
   <section class="panel active" id="panel-run">
+    <div class="guide" id="guide">
+      <div class="guide-head"><b>第一次用，按这三步走</b>
+        <button class="mini" id="guideHide">知道了</button></div>
+      <div class="guide-steps">
+        <div class="gs" data-step="1"><span class="gs-n">1</span>
+          <div><b>挑网站</b><div class="m">去「网站库」按分类勾选，一次可以选一类</div></div>
+          <button class="mini" id="guideToSites">去挑</button></div>
+        <div class="gs" data-step="2"><span class="gs-n">2</span>
+          <div><b>加进信源</b><div class="m">只有进了信源，采集才会访问它</div></div>
+          <button class="mini" id="guideToSources">看信源</button></div>
+        <div class="gs" data-step="3"><span class="gs-n">3</span>
+          <div><b>写需求 · 采一次</b><div class="m">一句话需求会由模型扩成关键词，再正式采集</div></div>
+          <button class="mini" id="guideToRun">开始</button></div>
+      </div>
+      <div class="guide-now" id="guideNow"></div>
+    </div>
     <div class="row">
       <label><span>时间窗</span><select id="days"><option value="3">3 天</option><option value="5">5 天</option><option value="7" selected>1 周</option><option value="30">1 月</option></select></label>
       <label><span>模板</span><select id="tpl"></select></label>
       <label><span>领域名（用于区分并行任务）</span><input id="jobLabel" placeholder="例：浙江实习 / 政策跟踪"></label>
-      <label><span>关键词（可选）</span><input id="kw" placeholder="空格分隔"></label>
+      <label><span>关键词（边打边由模型借喻补全）</span><input id="kw" placeholder="打两个词停一下，模型会自动补全"></label>
     </div>
     <div class="row" style="margin-top:14px">
       <label class="wide"><span>一句话需求（用它扩展关键词）</span><input id="intent" placeholder="例：我想找浙江的国土空间规划实习，最好有截止时间"></label>
@@ -64,11 +80,11 @@
     <div class="actions">
       <label class="check-label"><input type="checkbox" id="pro"> 专业层</label>
       <button id="btnExpand">扩展关键词</button>
-      <button id="btnDemo">演示采集</button>
-      <button class="primary" id="btnRun">真实采集</button>
+      <button class="mini" id="btnDemo">样例演示（不联网）</button>
+      <button class="primary" id="btnRun">正式采集</button>
       <span class="note" id="llmNote">模型：检测中…</span>
     </div>
-    <p class="note" style="margin-top:10px">「扩展关键词」把一句话翻成在圈定信源里要找的词——模型只负责理解，检索仍发生在你选的网站上。演示采集走内置样例、秒级出结果；真实采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页。</p>
+    <p class="note" style="margin-top:10px">正式采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页；没圈定信源时会拦下来，不会空跑。关键词框里打两个词停一下，就会调用大模型做借喻补全（用你自己的 Key，不花站主额度；没 Key 时用规则词表补）。「样例演示」只用内置样例页，不联网、不碰你的信源。</p>
     <details class="llm-box">
       <summary>模型接入（可选 · Key 只存你自己的浏览器，不会花站主一分钱）</summary>
       <div class="row" style="margin-top:12px">
@@ -102,8 +118,9 @@
       </select></label>
     </div>
     <div class="actions">
-      <button class="primary" id="btnImportAll">全部导入为信源</button>
-      <button id="btnImportPicked">导入选中</button>
+      <button class="mini" id="btnPickFiltered">勾选当前筛选</button>
+      <button class="primary" id="btnImportPicked">加入信源（选中）</button>
+      <button class="mini" id="btnImportAll">全部加入信源</button>
       <span class="note" id="siteNote">收录 0 个网站</span>
     </div>
     <div id="siteList"></div>
@@ -115,7 +132,9 @@
       <label><span>类别</span><select id="srcCat"><option>校内</option><option>公司内</option><option>国内</option><option>国际</option><option>自定义</option></select></label>
     </div>
     <div class="actions"><button id="btnAdd">添加</button><span class="note" id="probeNote"></span></div>
-    <p class="note" style="margin-top:22px">已圈定 <span class="count" id="srcCount">0</span> 个网站　<span id="srcBulkNote"></span></p>
+    <p class="note" style="margin-top:22px">已圈定 <span class="count" id="srcCount">0</span> 个网站　<span id="srcBulkNote"></span>
+      <button class="mini" id="srcGoLib" style="margin-left:8px">去网站库挑</button></p>
+    <div id="srcEmpty"></div>
     <div class="actions" style="margin-bottom:6px">
       <button class="mini bulkBtn" data-op="enable">批量启用</button>
       <button class="mini bulkBtn" data-op="disable">批量停用</button>
@@ -134,6 +153,10 @@
         <option value="1">标准</option>
         <option value="1.3">外扩</option>
       </select></label>
+      <label><span>视图</span><select id="topoView">
+        <option value="sphere">球体（可拖拽旋转）</option>
+        <option value="flat">平面镜像</option>
+      </select></label>
       <span class="note" id="topoNote">加载中…</span>
     </div>
     <div class="topo-wrap">
@@ -147,7 +170,7 @@
       <span><i class="lg lg-fresh"></i>近 24 小时有新内容</span>
       <span><i class="lg lg-off"></i>库内未圈定</span>
     </div>
-    <p class="note" style="margin-top:14px">每个点是一个网站，外环扇区是分类，点旁缩写字是它的“朝向”——rss / map（sitemap）/ rend（动态渲染）/ auth（需登录）。圈定后按球式反弹逐站访问，不是并发轰站。悬停看上次抓取与限速间隔。</p>
+    <p class="note" style="margin-top:14px">球体视图里网站铺在球面上，你（观测者）在球心：拖一下就能转，滚轮缩放；正在抓的那个站会亮起脉冲。缩写字是它的「朝向」——rss / map（sitemap）/ rend（动态渲染）/ auth（需登录）。圈定后按球式反弹逐站访问，不是并发轰站。</p>
   </section>
 
   <section class="panel" id="panel-crowd">
@@ -156,7 +179,8 @@
       <div><span class="count" id="crowdAdds">0</span><span class="count-label">次添加</span></div>
       <div><span class="count" id="crowdVisitors">0</span><span class="count-label">个访客参与</span></div>
     </div>
-    <p class="note">这里只显示匿名汇总：谁在什么时间加了什么，个体视角看不到；站主可把高热度站点并入公共网站库。</p>
+    <p class="note">热度榜是站主用来挑公共网站库的：只给站主看，个体视角看不到别人加了什么。你自己贡献了几个站会单独显示。</p>
+    <div id="crowdLocked" class="locked" hidden></div>
     <div id="crowdList"></div>
   </section>
 
@@ -215,7 +239,12 @@
       <button class="mini" id="btnReportOcr">截图补日报 / 待办</button>
       <span class="note">把汇报截图丢进去，自动抽出待办条目，不用手打。</span>
     </div>
-    <pre class="report" id="reportView">暂无日报</pre>
+    <div id="reportEmpty" class="empty-state">
+      <b>还没有日报</b>
+      <p>日报是你自己采集出来的东西，不是预置内容。圈定信源、正式采集一次，这里才会生成。</p>
+      <button class="mini" id="btnReportGo">去采集</button>
+    </div>
+    <pre class="report" id="reportView" hidden></pre>
   </section>
 
   <section class="panel" id="panel-audit">
@@ -225,7 +254,7 @@
 
 <footer class="foot">
   <span>anlangen · 零依赖 · 合规优先</span>
-  <a class="foot-link" href="/admin">站主看板</a>
+  <a class="foot-link" href="/admin" title="需要站主令牌">站主看板（需令牌）</a>
   <span class="barcode">||| ||| || ||| || | |||</span>
 </footer>
 </div>

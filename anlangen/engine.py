@@ -25,10 +25,11 @@ from .scheduler import BallScheduler
 
 class Engine:
     def __init__(self, store: Optional[Store] = None, use_pro: bool = False,
-                 offline: bool = False):
+                 offline: bool = False, owner: str = ""):
         self.store = store or Store()
         self.use_pro = use_pro
         self.offline = offline
+        self.owner = owner or ""
         self._demo_pages = {}
         if offline:
             try:
@@ -75,7 +76,7 @@ class Engine:
             source.enabled = info.get("ok", True) and source.orientation not in ("render", "login")
         else:
             info = {"orientation": source.orientation, "ok": True}
-        self.store.put_source(source)
+        self.store.put_source(source, self.owner)
         self.store.audit({"event": "add_source", "url": source.url,
                           "orientation": source.orientation, "evidence": info.get("evidence", "")})
         return {"url": source.url, "orientation": source.orientation,
@@ -87,10 +88,10 @@ class Engine:
         return probe_mod.probe(url)
 
     def list_sources(self) -> List[Source]:
-        return self.store.get_sources()
+        return self.store.get_sources(self.owner or None)
 
     def remove_source(self, url: str) -> bool:
-        return self.store.remove_source(url)
+        return self.store.remove_source(url, self.owner or None)
 
     # ---------- 画像与模板 ----------
     def infer_profile(self, schedule_text: str) -> Profile:
@@ -127,7 +128,7 @@ class Engine:
                 src.enabled = True
                 sources.append(src)
         else:
-            sources = [s for s in self.store.get_sources() if s.enabled]
+            sources = [s for s in self.store.get_sources(self.owner or None) if s.enabled]
         template = template or (self.store.get_templates() or [Template.internship()])[0]
         kws = keywords or template.keywords
 
@@ -141,6 +142,12 @@ class Engine:
         done = [0]
 
         def task(src: Source):
+            # 上报「正在抓这一个」：前端的拓扑节点据此实时亮灯
+            if progress:
+                try:
+                    progress(done[0], total, src.url)
+                except Exception:
+                    pass
             r = self._process_one(src, template, kws, days)
             done[0] += 1
             if progress:
@@ -181,11 +188,13 @@ class Engine:
             }
 
         md = report.generate(intel, template_name=template.name)
-        try:
-            with open(REPORT_FILE, "w", encoding="utf-8") as f:
-                f.write(md)
-        except Exception as e:
-            self.store.audit({"event": "report_write_error", "error": str(e)})
+        if not self.owner:
+            # 只有站主自己的运行才落到公共日报；访客的日报由服务端按人存
+            try:
+                with open(REPORT_FILE, "w", encoding="utf-8") as f:
+                    f.write(md)
+            except Exception as e:
+                self.store.audit({"event": "report_write_error", "error": str(e)})
 
         self.store.audit({"event": "run", "days": days, "sources": len(sources),
                           "intel": len(intel), "use_pro": self.use_pro})
@@ -228,7 +237,7 @@ class Engine:
 
         fr = discovery.fetch_compare(src)
         self.store.audit({"event": "fetch", "url": src.url, **fr.to_dict()})
-        self.store.put_source(src)   # 持久化 ETag/hash
+        self.store.put_source(src, self.owner)   # 持久化 ETag/hash
         if not fr.changed or not fr.body:
             return None
 

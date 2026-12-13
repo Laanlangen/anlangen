@@ -64,6 +64,15 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 站主令牌：环境变量 `ANLANGEN_ADMIN_TOKEN`，未设置时首次启动生成到 `data/admin_token.txt`。
 BYOK 头：`X-LLM-Key` / `X-LLM-Provider` / `X-LLM-Model`，服务端不落盘。
 
+### 按人隔离（分享链接必读）
+
+- 个人接口（`/api/sources`、`/api/calendar`、`/api/report`、`/api/latest`、`/api/run/*`）以
+  `X-Anlangen-Visitor`（签名令牌）→ `person` 作为 `owner`，各看各的
+- 没有身份卡时 `owner=anon`，不会落进站主的数据
+- `/api/crowd`、`/api/usage`、`/api/admin/*` 需站主令牌；个体访问 `/api/crowd` 只拿到
+  `{locked:true, mine:{sites,adds}}`
+- `/api/run/async` 在该 `owner` 没有可用信源时返回 `{started:false, need_sources:true}`
+
 启动：`python server.py`，默认 `http://127.0.0.1:8766`。
 
 ## 企业内部接口（私有交付，不在本仓库）
