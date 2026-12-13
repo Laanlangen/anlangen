@@ -23,6 +23,7 @@ async function showTab(name) {
   if (location.hash.slice(1) !== tab.dataset.tab) history.replaceState(null, '', '#' + tab.dataset.tab);
   if (tab.dataset.tab === 'sites') await loadSites();
   if (tab.dataset.tab === 'sources') await loadSources();
+  if (tab.dataset.tab === 'mirror') await loadTopology();
   if (tab.dataset.tab === 'report') await loadReport();
   if (tab.dataset.tab === 'audit') await loadAudit();
 }
@@ -176,6 +177,206 @@ async function loadAudit() {
     '<div class="audit-row"><span class="e">[' + esc(a.event) + ']</span> ' + esc(a.ts) + ' ' + esc(JSON.stringify(a.detail || {})) + '</div>'
   ).join('') || '<p class="empty">无记录</p>';
 }
+
+/* ---------------- 镜像拓扑：观测者居中，信源环绕 ---------------- */
+let TOPO = { sites: [], sources: [] };
+
+const ORIENT_LABEL = { rss: 'rss', sitemap: 'map', render: 'rend', login: 'auth',
+                       api: 'api', html: 'html', unknown: '?' };
+
+function orientAbbr(o) {
+  return ORIENT_LABEL[(o || 'unknown').toLowerCase()] || String(o || '?').slice(0, 4);
+}
+
+async function loadTopology() {
+  try {
+    const [sites, srcs] = await Promise.all([
+      api('/api/sites').then(d => d.sites || []).catch(() => []),
+      api('/api/sources').then(d => d.sources || []).catch(() => []),
+    ]);
+    TOPO = { sites, sources: srcs };
+  } catch (e) { TOPO = { sites: [], sources: [] }; }
+  renderTopology();
+}
+
+function renderTopology() {
+  const svg = $('#topoSvg');
+  if (!svg) return;
+  const scope = $('#topoScope') ? $('#topoScope').value : 'sites';
+  const spread = parseFloat(($('#topoSpread') && $('#topoSpread').value) || '1');
+
+  const srcByUrl = {};
+  TOPO.sources.forEach(s => { srcByUrl[s.url] = s; });
+
+  // 组节点：全库时把库内站点作为底图，已圈定的额外标记
+  let nodes = [];
+  if (scope === 'sources') {
+    nodes = TOPO.sources.map(s => ({
+      url: s.url, name: (s.url || '').replace(/^https?:\/\//, '').replace(/\/$/, ''),
+      cat: s.category || '自定义', on: true, src: s,
+    }));
+  } else {
+    const inLib = new Set();
+    TOPO.sites.forEach(s => {
+      inLib.add(s.url);
+      nodes.push({ url: s.url, name: s.name || s.url, cat: s.cat || '未分类',
+                   on: !!srcByUrl[s.url], src: srcByUrl[s.url] || null,
+                   excluded: s.compliance === 'exclude', desc: s.desc || s.use || '' });
+    });
+    // 已圈定但不在库里的（用户手动加的）
+    TOPO.sources.forEach(s => {
+      if (!inLib.has(s.url)) {
+        nodes.push({ url: s.url, name: (s.url || '').replace(/^https?:\/\//, ''),
+                     cat: s.category || '自定义', on: true, src: s });
+      }
+    });
+  }
+
+  const W = 760, CX = W / 2, CY = W / 2, R = 232 * spread;
+  const cats = [];
+  const byCat = {};
+  nodes.forEach(n => {
+    if (!byCat[n.cat]) { byCat[n.cat] = []; cats.push(n.cat); }
+    byCat[n.cat].push(n);
+  });
+  // 扇区宽度按该类节点数占比分配，小的也有最小角度，避免标签重叠
+  const total = nodes.length || 1;
+  const MIN_ANG = 0.10;
+  let angs = cats.map(c => Math.max(MIN_ANG, (byCat[c].length / total) * Math.PI * 2));
+  const sumA = angs.reduce((a, b) => a + b, 0);
+  angs = angs.map(a => a / sumA * Math.PI * 2);
+
+  const p = [];
+  const labels = [];
+  p.push('<circle class="ring" cx="' + CX + '" cy="' + CY + '" r="' + (R - 22) + '"/>');
+  p.push('<circle class="ring-faint" cx="' + CX + '" cy="' + CY + '" r="' + (R + 30) + '"/>');
+  p.push('<circle class="ring-faint" cx="' + CX + '" cy="' + CY + '" r="' + (R * 0.62) + '"/>');
+  const now = Date.now();
+  let a0 = -Math.PI / 2;   // 从正上方开始
+
+  cats.forEach((c, ci) => {
+    const span = angs[ci];
+    const list = byCat[c];
+    const mid = a0 + span / 2;
+    // 扇区分隔辐条
+    p.push('<line class="spoke" x1="' + CX + '" y1="' + CY + '" x2="' +
+      (CX + Math.cos(a0) * (R + 30)).toFixed(1) + '" y2="' +
+      (CY + Math.sin(a0) * (R + 30)).toFixed(1) + '"/>');
+    // 分类标签：按方向决定锚点，再夹到画布安全区，避免长标签被切掉
+    const anchor = Math.cos(mid) >= 0 ? 'start' : 'end';
+    let lx = CX + Math.cos(mid) * (R + 44);
+    lx = Math.max(112, Math.min(W - 112, lx));
+    const ly = Math.min(W - 16, Math.max(18, CY + Math.sin(mid) * (R + 44)));
+    labels.push({ text: c, n: list.length, x: lx, y: ly, anchor });
+
+    list.forEach((n, i) => {
+      const t = (i + 0.5) / list.length;
+      const ang = a0 + span * t;
+      // 轻微错开：235 个点也能分辨，又不至于散成两圈
+      const rr = R + (i % 2 === 0 ? -11 : 11);
+      const x = CX + Math.cos(ang) * rr;
+      const y = CY + Math.sin(ang) * rr;
+      const s = n.src;
+      let fresh = false;
+      if (s && s.last_seen) {
+        const ts = Date.parse(s.last_seen);
+        if (!isNaN(ts) && now - ts < 864e5) fresh = true;
+      }
+      let cls = 'node ';
+      let r = 3.2;
+      if (n.on) {
+        // 已圈定但还没抓过 = 空心青环；抓过 = 实心青；24h 内有新内容 = 红
+        cls += fresh ? 'n-fresh' : (s && s.last_seen ? 'n-on' : 'n-on-empty');
+        r = 4.4;
+      } else {
+        cls += 'n-off';
+        r = n.excluded ? 2.4 : 3.0;
+      }
+      p.push('<circle class="' + cls + '" data-u="' + esc(n.url) + '" data-n="' + esc(n.name) +
+        '" data-c="' + esc(n.cat) + '" data-o="' + esc(s ? (s.orientation || '') : '') +
+        '" data-ls="' + esc(s && s.last_seen ? s.last_seen : '') + '" cx="' + x.toFixed(1) +
+        '" cy="' + y.toFixed(1) + '" r="' + r + '"/>');
+      if (n.on && scope === 'sources') {
+        p.push('<text class="orient" x="' + (x + 6).toFixed(1) + '" y="' + (y + 3).toFixed(1) +
+          '">' + esc(orientAbbr(s && s.orientation)) + '</text>');
+      }
+    });
+    a0 += span;
+  });
+
+  // 分类标签去碰撞：同侧按 y 排序后强制最小行距，避免小分类的文字叠在一起
+  ['start', 'end'].forEach(anc => {
+    const g = labels.filter(l => l.anchor === anc).sort((a, b) => a.y - b.y);
+    const MIN = 15;
+    for (let i = 1; i < g.length; i++) {
+      if (g[i].y - g[i - 1].y < MIN) g[i].y = g[i - 1].y + MIN;
+    }
+    if (g.length) {
+      const over = g[g.length - 1].y - (W - 16);
+      if (over > 0) g.forEach(l => { l.y -= over; });
+      // 上溢回推
+      if (g[0].y < 16) {
+        const push = 16 - g[0].y;
+        g.forEach(l => { l.y += push; });
+      }
+    }
+  });
+  labels.forEach(l => {
+    p.push('<text class="cat-label" x="' + l.x.toFixed(1) + '" y="' + l.y.toFixed(1) +
+      '" text-anchor="' + l.anchor + '" dominant-baseline="middle">' + esc(l.text) +
+      ' <tspan opacity=".55">' + l.n + '</tspan></text>');
+  });
+
+  // 中心：观测者
+  p.push('<circle class="ring-faint" cx="' + CX + '" cy="' + CY + '" r="' + (R * 0.3) + '"/>');
+  p.push('<circle class="me-core" cx="' + CX + '" cy="' + CY + '" r="46"/>');
+  p.push('<text class="me-text" x="' + CX + '" y="' + (CY - 4) + '" text-anchor="middle">你</text>');
+  p.push('<text class="me-sub" x="' + CX + '" y="' + (CY + 15) + '" text-anchor="middle">观测者 · 信源由你圈定</text>');
+
+  svg.innerHTML = p.join('');
+  const onN = nodes.filter(n => n.on).length;
+  const note = $('#topoNote');
+  if (note) {
+    note.textContent = '当前星图：' + nodes.length + ' 个网站，已圈定 ' + onN +
+      ' 个，' + cats.length + ' 个分类';
+  }
+  bindTopoTip();
+}
+
+function bindTopoTip() {
+  const tip = $('#topoTip');
+  if (!tip) return;
+  $$('#topoSvg .node').forEach(el => {
+    el.addEventListener('mouseenter', () => {
+      const o = el.dataset.o;
+      const ls = el.dataset.ls;
+      const part = [];
+      part.push('<b>' + esc(el.dataset.n) + '</b>');
+      part.push('分类：' + esc(el.dataset.c));
+      if (o) part.push('朝向：' + esc(orientAbbr(o)) + '（' + esc(o) + '）');
+      if (ls) part.push('上次抓取：' + esc(ls.replace('T', ' ').slice(0, 16)));
+      else part.push('尚未抓取');
+      tip.innerHTML = part.join('<br>');
+      tip.hidden = false;
+    });
+    el.addEventListener('mousemove', (ev) => {
+      const box = tip.parentElement.getBoundingClientRect();
+      let x = ev.clientX - box.left + 14;
+      let y = ev.clientY - box.top + 14;
+      if (x + tip.offsetWidth > box.width - 8) x = box.width - tip.offsetWidth - 8;
+      if (y + tip.offsetHeight > box.height - 8) y = y - tip.offsetHeight - 28;
+      tip.style.left = Math.max(4, x) + 'px';
+      tip.style.top = Math.max(4, y) + 'px';
+    });
+    el.addEventListener('mouseleave', () => { tip.hidden = true; });
+    el.addEventListener('click', () => {
+      if (el.dataset.u) window.open(el.dataset.u, '_blank', 'noopener,noreferrer');
+    });
+  });
+}
+
+if ($('#topoScope')) $('#topoScope').addEventListener('change', renderTopology);
+if ($('#topoSpread')) $('#topoSpread').addEventListener('change', renderTopology);
 
 /* 初始化 */
 (async function init() {

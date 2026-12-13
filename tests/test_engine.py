@@ -20,9 +20,17 @@ class TempStoreMixin:
         self.store = Store(path=self.tmp, audit_path=self.tmp + ".audit")
 
     def tearDown(self):
-        for p in (self.tmp, self.tmp + ".audit"):
+        # SQLite 连接未关闭时 Windows 会锁住 db 文件，必须先 close 再删
+        try:
+            self.store.close()
+        except Exception:
+            pass
+        for p in (self.tmp, self.tmp + ".audit", self.tmp + "-wal", self.tmp + "-shm"):
             if os.path.exists(p):
-                os.remove(p)
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
 
 
 class TestExtraction(TempStoreMixin, unittest.TestCase):

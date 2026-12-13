@@ -43,6 +43,7 @@
   <button class="tab active" data-tab="run">采集</button>
   <button class="tab" data-tab="sites">网站库</button>
   <button class="tab" data-tab="sources">信源</button>
+  <button class="tab" data-tab="mirror">镜像拓扑</button>
   <button class="tab" data-tab="report">日报</button>
   <button class="tab" data-tab="audit">审计</button>
 </nav>
@@ -87,6 +88,32 @@
     <div class="actions"><button id="btnAdd">添加</button><span class="note" id="probeNote"></span></div>
     <p class="note" style="margin-top:22px">已圈定 <span class="count" id="srcCount">0</span> 个网站</p>
     <div id="srcList"></div>
+  </section>
+
+  <section class="panel" id="panel-mirror">
+    <div class="row">
+      <label><span>节点范围</span><select id="topoScope">
+        <option value="sites">全库 + 已圈定高亮</option>
+        <option value="sources">只看已圈定</option>
+      </select></label>
+      <label><span>星距</span><select id="topoSpread">
+        <option value="1">标准</option>
+        <option value="1.3">外扩</option>
+      </select></label>
+      <span class="note" id="topoNote">加载中…</span>
+    </div>
+    <div class="topo-wrap">
+      <svg id="topoSvg" viewBox="0 0 760 760" role="img" aria-label="镜像拓扑：观测者居中，信源环绕"></svg>
+      <div class="topo-tip" id="topoTip" hidden></div>
+    </div>
+    <div class="topo-legend">
+      <span><i class="lg lg-me"></i>你（观测者）</span>
+      <span><i class="lg lg-pending"></i>已圈定 · 待首次抓取</span>
+      <span><i class="lg lg-on"></i>已抓取过</span>
+      <span><i class="lg lg-fresh"></i>近 24 小时有新内容</span>
+      <span><i class="lg lg-off"></i>库内未圈定</span>
+    </div>
+    <p class="note" style="margin-top:14px">每个点是一个网站，外环扇区是分类，点旁缩写字是它的“朝向”——rss / map（sitemap）/ rend（动态渲染）/ auth（需登录）。圈定后按球式反弹逐站访问，不是并发轰站。悬停看上次抓取与限速间隔。</p>
   </section>
 
   <section class="panel" id="panel-report">
