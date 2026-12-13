@@ -68,6 +68,12 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | POST | `/api/group/post` | 发下达/留言 `{gid, kind, title, body, link, due}`，`kind`：`task`/`doc`/`note` |
 | POST | `/api/group/read` | 记已读 `{id}`；`{id, ack:true}` 同时记「确认收到」 |
 | POST | `/api/group/digest` | 把我最新一轮提炼作为 `digest` 交付到组里 `{gid, shown}` |
+| GET | `/api/group/autojoin?code=&shown=` | 下发链接点开即进组（`?g=码` 走这里） |
+| POST | `/api/group/dispatch` | 下发即建组 `{project?, title, body?, due?, kind?}` → `{gid, code, link}`；同名项目复用同一组 |
+| POST | `/api/group/progress` | 标进度 `{id, pct}`（0–100，越界夹住） |
+| POST | `/api/group/share` | 组长开关共享信源池 `{gid, on}` |
+| GET | `/api/sitegroups` | 我的网站库分组（名称、数量、URL 列表） |
+| POST | `/api/sitegroups` | 分组操作 `{op: create/rename/delete/add/remove, name, urls?, newname?}` |
 
 站主令牌：环境变量 `ANLANGEN_ADMIN_TOKEN`，未设置时首次启动生成到 `data/admin_token.txt`。
 BYOK 头：`X-LLM-Key` / `X-LLM-Provider` / `X-LLM-Model`，服务端不落盘。
@@ -87,6 +93,10 @@ BYOK 头：`X-LLM-Key` / `X-LLM-Provider` / `X-LLM-Model`，服务端不落盘�
 - 回执只统计**别人**：发起人自己那一格不算「已读」，所以 N 人组里一条下达的应读数是 N-1
 - 三种记录分开存：`group_posts`（下达/交付）、`group_reads.read_at`（打开过）、
   `group_reads.ack_at`（点了确认）。不记停留时长、点击位置、屏幕内容
+- 「下发即建组」不需要先有组：`/api/group/dispatch` 用项目名找到（或创建）组，再挂上这条下达。
+  同名项目永远落在同一个 `gid` 上，跟进都在一条链里
+- 共享信源池只在 `groups.share_pool=1` 时生效：`get_sources(owner, include_shared=True)` 会并入
+  「我所在组的组长」圈定的站，重叠的按 URL 去重；`/api/sources` 会给这些条目打 `shared: true`
 - `/api/console/overview` 与 `/admin` 共用一把令牌（`ANLANGEN_ADMIN_TOKEN`）；
   也接受 `?token=` 一次性链接，进页面后写进本机 localStorage
 

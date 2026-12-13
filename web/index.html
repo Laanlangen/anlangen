@@ -73,7 +73,12 @@
       <label><span>时间窗</span><select id="days"><option value="3">3 天</option><option value="5">5 天</option><option value="7" selected>1 周</option><option value="30">1 月</option></select></label>
       <label><span>模板</span><select id="tpl"></select></label>
       <label><span>领域名（用于区分并行任务）</span><input id="jobLabel" placeholder="例：浙江实习 / 政策跟踪"></label>
-      <label><span>关键词（边打边由模型借喻补全）</span><input id="kw" placeholder="打两个词停一下，模型会自动补全"></label>
+      <label class="wide"><span>关键词（写一个回车就成词块；点 × 只删那一个）</span>
+        <div class="kw-wrap">
+          <div class="kw-chips" id="kwChips"></div>
+          <input id="kw" placeholder="打两个词停一下，模型会继续补；整段话粘进来也行">
+        </div>
+      </label>
     </div>
     <div class="row" style="margin-top:14px">
       <label class="wide"><span>一句话需求（用它扩展关键词）</span><input id="intent" placeholder="例：我想找浙江的国土空间规划实习，最好有截止时间"></label>
@@ -81,6 +86,8 @@
     <div class="actions">
       <label class="check-label"><input type="checkbox" id="pro"> 专业层</label>
       <button id="btnExpand">扩展关键词</button>
+      <button class="mini" id="kwClear">清空词块</button>
+      <span class="kw-count" id="kwCount"></span>
       <button class="mini" id="btnDemo">样例演示（不联网）</button>
       <button class="primary" id="btnRun">正式采集</button>
       <span class="note" id="llmNote">模型：检测中…</span>
@@ -118,9 +125,20 @@
         <option value="proxy">需代理（境外）</option>
       </select></label>
     </div>
+    <div class="row" style="margin-top:12px">
+      <label><span>我的分组</span><select id="siteGroup"><option value="">全部（未分组）</option></select></label>
+      <label><span>分组操作</span>
+        <span class="grp-ops">
+          <button class="mini" id="btnGroupNew">新建</button>
+          <button class="mini" id="btnGroupAdd">把选中加入本组</button>
+          <button class="mini" id="btnGroupDrop">从本组移出选中</button>
+          <button class="mini" id="btnGroupDel">删组</button>
+        </span></label>
+    </div>
     <div class="actions">
       <button class="mini" id="btnPickFiltered">勾选当前筛选</button>
       <button class="primary" id="btnImportPicked">加入信源（选中）</button>
+      <button class="mini" id="btnImportGroup">整个分组加入信源</button>
       <button class="mini" id="btnImportAll">全部加入信源</button>
       <span class="note" id="siteNote">收录 0 个网站</span>
     </div>
@@ -251,7 +269,7 @@
   <section class="panel" id="panel-group">
     <div id="groupEmpty" class="empty-state">
       <b>还没有小组</b>
-      <p>一个人圈信源，全组看得到下达。组里能查「谁读了、谁没读、谁交了」，不用在群里刷「收到」。<br>建一个组，或让组里人把 7 位邀请码给你。</p>
+      <p>一个人圈信源，全组看得到下达。组里能查「谁读了、谁没读、谁交了、做到几成」，不用在群里刷「收到」。<br>组长下发时会生成一条链接，点开就进；也可以自己建组。</p>
       <div class="row" style="margin-top:16px">
         <label><span>小组名</span><input id="grpName" placeholder="例：LQA 术语组 / 外贸情报组"></label>
         <label><span>邀请码</span><input id="grpCodeIn" placeholder="别人给你的 7 位码"></label>
@@ -269,8 +287,13 @@
           <div class="grp-name" id="grpTitle">—</div>
           <div class="note" id="grpMeta"></div>
         </div>
-        <div class="grp-code">邀请码 <b id="grpCodeView">—</b>
-          <button class="mini" id="btnGrpCopy">复制</button></div>
+        <div class="grp-code">加入链接 <b id="grpCodeView">—</b>
+          <button class="mini" id="btnGrpCopy">复制链接</button></div>
+      </div>
+      <div class="grp-pool" id="grpPool" hidden>
+        <label class="check-label"><input type="checkbox" id="grpSharePool">
+          把我的信源对全组开放（只读可采，成员不能改）</label>
+        <span class="note" id="grpPoolNote"></span>
       </div>
       <div class="grp-members" id="grpMembers"></div>
 
@@ -299,7 +322,7 @@
         <div class="actions"><button class="primary" id="btnGrpPost">发出</button>
           <span class="note" id="grpPostNote"></span></div>
       </div>
-      <p class="note" style="margin-top:16px">组里只记三件事：下达发出、谁读过、谁确认或交了什么。不记你停留多久、点了哪里，也不碰私人聊天——这是它能进企业、又和微信群不一样的地方。</p>
+      <p class="note" style="margin-top:16px">组里只记三件事：下达发出、谁读过、谁确认或交了什么；再加一个「做到几成」的百分比。不记你停留多久、点了哪里，也不碰私人聊天——这是它能进企业、又和微信群不一样的地方。<br>进组不用邀请码：组长下发时会生成一条链接，点开就进。</p>
     </div>
   </section>
 

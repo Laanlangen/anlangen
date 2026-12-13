@@ -340,3 +340,54 @@ button.mini.stop{margin-left:auto;color:var(--alert);border-color:var(--line)}
   .grp-head{flex-direction:column;align-items:flex-start}
   .grp-code{text-align:left}
 }
+
+/* ---------------- 关键词词块 ---------------- */
+.kw-wrap{border:1px solid var(--line);background:var(--paper-2);padding:8px 10px;min-height:42px;
+  display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.kw-wrap:focus-within{border-color:var(--accent)}
+.kw-chips{display:contents}
+.kw-chip{display:inline-flex;align-items:center;gap:4px;background:var(--accent-soft);
+  color:var(--ink);font-size:11px;padding:2px 4px 2px 8px;line-height:1.6}
+.kw-chip button{background:none;border:none;color:var(--accent);cursor:pointer;font-size:12px;
+  padding:0 2px;line-height:1;opacity:.7}
+.kw-chip button:hover{opacity:1}
+.kw-chip.llm{background:var(--paper);border:1px dashed var(--accent)}
+.kw-wrap input{flex:1 1 160px;min-width:120px;border:none;background:transparent;outline:none;
+  font-family:var(--font);font-size:12px;color:var(--ink);padding:4px 2px}
+.kw-count{font-size:10px;color:var(--ink-2);margin-left:6px}
+
+/* ---------------- 网站库分组 ---------------- */
+.grp-ops{display:inline-flex;gap:4px;flex-wrap:wrap}
+.grp-pool{border:1px dashed var(--line);background:var(--paper-2);padding:10px 12px;margin-top:12px;
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+
+/* ---------------- 进度 ---------------- */
+.prog{display:inline-flex;align-items:center;gap:6px}
+.prog-bar{width:88px;height:5px;background:var(--line);position:relative}
+.prog-bar i{position:absolute;left:0;top:0;bottom:0;background:var(--accent)}
+.prog-sel{margin-left:auto;display:inline-flex;gap:3px}
+.prog-sel button{font-size:10px;border:1px solid var(--line);background:var(--paper-2);
+  color:var(--ink-2);padding:1px 6px;cursor:pointer}
+.prog-sel button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.prog-sel button:disabled{opacity:.4;cursor:default}
+
+/* ---------------- 监控台：下发 + 项目树 ---------------- */
+.con-wins{display:flex;gap:4px;margin-top:14px}
+.con-wins button{font-size:11px;border:1px solid var(--line);background:var(--paper-2);
+  color:var(--ink-2);padding:3px 10px;cursor:pointer}
+.con-wins button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.con-dispatch{border:1px solid var(--line);background:var(--paper-2);padding:14px 16px;margin-top:10px}
+.con-dispatch .row{margin:0}
+.proj{border:1px solid var(--line);background:var(--paper-2);margin-bottom:8px}
+.proj-head{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line);
+  flex-wrap:wrap}
+.proj-name{font-family:var(--serif);font-size:16px}
+.proj-pct{margin-left:auto;font-size:11px;color:var(--ink-2)}
+.proj-branch{padding:8px 14px 8px 30px;border-bottom:1px dashed var(--line);font-size:11px}
+.proj-branch:last-child{border-bottom:none}
+.branch-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.branch-line .t{font-size:12px;color:var(--ink)}
+.branch-kids{margin:6px 0 0 10px;padding-left:10px;border-left:1px solid var(--line)}
+.kid{display:flex;align-items:center;gap:8px;font-size:10px;color:var(--ink-2);padding:2px 0}
+.kid b{color:var(--ink);font-weight:500;font-size:11px}
+.kid .st{margin-left:auto;display:flex;align-items:center;gap:6px}

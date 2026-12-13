@@ -94,10 +94,11 @@ async function loadTemplates() {
 
 /* 采集：演示（秒级）与真实（后台限速）两条路 */
 function runBody() {
-  const kw = $('#kw').value.trim();
+  const pending = ($('#kw').value || '').trim();
+  if (pending) { addKws(pending.split(/[\s,，、]+/), false); $('#kw').value = ''; }
   const body = { days: +$('#days').value, use_pro: $('#pro').checked,
     template: {name: $('#tpl').value || '实习'} };
-  if (kw) body.keywords = kw.split(/\s+/);
+  if (KWS.length) body.keywords = KWS.map(x => x.w);
   return body;
 }
 /* 反客为主：一句话需求 → 圈定信源内的检索词 */
@@ -109,7 +110,8 @@ $('#btnExpand').addEventListener('click', async () => {
   try {
     const r = await api('/api/expand', {method:'POST', body:{intent, template: $('#tpl').value}});
     const kws = r.keywords || [];
-    $('#kw').value = kws.join(' ');
+    KWS = [];
+    addKws(kws, r.source === 'llm');
     status((r.source === 'llm' ? '模型扩展' : '规则降级') + ' · ' + kws.length + ' 词');
     $('#llmNote').textContent = r.source === 'llm'
       ? ('模型：' + (r.model || '已接入'))
@@ -120,34 +122,89 @@ $('#btnExpand').addEventListener('click', async () => {
   } finally { b.disabled = false; b.textContent = old; }
 });
 
-/* 关键词借喻：用户停止输入 900ms 就调一次模型（用他自己的 Key），把词补全 */
+/* 关键词词块：一个词一块，点 × 只删那一个；停止输入 900ms 让模型继续补
+   为什么要改成块：模型一次会给 20 来个词，混在一行文字里没法单个取舍 */
+let KWS = [];
 let BORROW_T = null, BORROW_BUSY = false;
+
+function renderKws() {
+  const box = $('#kwChips');
+  if (!box) return;
+  box.innerHTML = KWS.map((k, i) =>
+    '<span class="kw-chip' + (k.llm ? ' llm' : '') + '">' + esc(k.w) +
+    '<button title="只删这一个" data-del="' + i + '">×</button></span>').join('');
+  $$('#kwChips [data-del]').forEach(b => b.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    KWS.splice(+b.dataset.del, 1);
+    renderKws();
+  }));
+  const c = $('#kwCount');
+  if (c) c.textContent = KWS.length ? KWS.length + ' 个词' : '';
+}
+
+function addKws(list, isLlm) {
+  const have = new Set(KWS.map(x => x.w.toLowerCase()));
+  let n = 0;
+  (list || []).forEach(raw => {
+    const w = String(raw || '').trim().replace(/^[，,、\s]+|[，,、\s]+$/g, '');
+    if (!w || w.length > 24) return;
+    if (/^[\d\s.]+$/.test(w)) return;
+    const k = w.toLowerCase();
+    if (have.has(k)) return;
+    have.add(k); KWS.push({w, llm: !!isLlm}); n++;
+  });
+  if (KWS.length > 80) KWS = KWS.slice(0, 80);
+  renderKws();
+  return n;
+}
+
 async function borrowKeywords(text) {
   if (BORROW_BUSY) return;
-  const box = $('#kw');
-  const have = (box.value || '').split(/\s+/).filter(Boolean);
   BORROW_BUSY = true;
   try {
     const r = await api('/api/expand', {method:'POST',
       body:{intent: text, template: $('#tpl').value || ''}});
-    const more = (r.keywords || []).filter(k => k && !have.includes(k));
-    if (!more.length) return;
-    // 只追加，不覆盖用户已经打的词
-    box.value = have.concat(more).slice(0, 40).join(' ');
-    const tag = r.source === 'llm' ? ('模型借喻 +' + more.length + ' 词')
-                                   : ('规则补全 +' + more.length + ' 词');
-    status(tag);
-    const n = $('#llmNote');
-    if (n && r.source === 'llm') n.textContent = '模型：' + (r.model || '已接入');
+    const n = addKws(r.keywords || [], r.source === 'llm');
+    if (!n) return;
+    status((r.source === 'llm' ? '模型借喻 +' : '规则补全 +') + n + ' 词' +
+           (r.source === 'rule' && KWS.length ? '（未接 Key 也能跑，只是词更粗）' : ''));
+    const note = $('#llmNote');
+    if (note && r.source === 'llm') note.textContent = '模型：' + (r.model || '已接入');
   } catch (e) { /* 静默：补全失败不影响手打 */ }
   finally { BORROW_BUSY = false; }
 }
-if ($('#kw')) $('#kw').addEventListener('input', () => {
-  clearTimeout(BORROW_T);
-  const v = $('#kw').value.trim();
-  if (v.length < 2) return;
-  BORROW_T = setTimeout(() => borrowKeywords(v), 900);
-});
+
+if ($('#kw')) {
+  $('#kw').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
+      e.preventDefault();
+      const v = $('#kw').value;
+      if (v.trim()) { addKws(v.split(/[\s,，、]+/), false); $('#kw').value = ''; }
+    }
+    if (e.key === 'Backspace' && !$('#kw').value && KWS.length) {
+      KWS.pop(); renderKws();
+    }
+  });
+  $('#kw').addEventListener('paste', (e) => {
+    // 粘贴一整句时，按分隔符拆成块，不再塞成一串
+    const t = (e.clipboardData || window.clipboardData).getData('text') || '';
+    if (!/[\n,，、]/.test(t)) return;
+    e.preventDefault();
+    addKws(t.split(/[\n,，、]+/), false);
+  });
+  $('#kw').addEventListener('input', () => {
+    clearTimeout(BORROW_T);
+    const v = ($('#kw').value || '').trim();
+    const intent = ($('#intent').value || '').trim();
+    if (v.length < 2 && intent.length < 4) return;
+    BORROW_T = setTimeout(() => borrowKeywords(v || intent), 900);
+  });
+  $('#kw').addEventListener('blur', () => {
+    const v = ($('#kw').value || '').trim();
+    if (v) { addKws(v.split(/[\s,，、]+/), false); $('#kw').value = ''; }
+  });
+}
+if ($('#kwClear')) $('#kwClear').addEventListener('click', () => { KWS = []; renderKws(); });
 
 async function loadLlmStatus() {
   const n = $('#llmNote'); if (!n) return;
@@ -584,7 +641,26 @@ function render(r) {
 }
 
 /* 网站库 */
-let SITE_LIB = [];
+let SITE_LIB = [], SITE_GROUPS = [];
+
+async function loadSiteGroups() {
+  try {
+    const d = await api('/api/sitegroups');
+    SITE_GROUPS = d.groups || [];
+  } catch (e) { SITE_GROUPS = []; }
+  const sel = $('#siteGroup');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">全部网站</option>' +
+    SITE_GROUPS.map(g => '<option value="' + esc(g.name) + '">' + esc(g.name) +
+      ' (' + g.count + ')</option>').join('');
+  if (cur && SITE_GROUPS.some(g => g.name === cur)) sel.value = cur;
+}
+function groupUrls(name) {
+  const g = SITE_GROUPS.find(x => x.name === name);
+  return g ? g.urls.slice() : [];
+}
+
 async function loadSites() {
   if (!SITE_LIB.length) {
     const d = await api('/api/sites');
@@ -596,13 +672,17 @@ async function loadSites() {
       sel.appendChild(o);
     });
   }
+  await loadSiteGroups();
   renderSites();
 }
 function renderSites() {
   const q = ($('#siteSearch').value || '').trim().toLowerCase();
   const cat = $('#siteCat').value;
   const net = $('#siteNet') ? $('#siteNet').value : '';
+  const gsel = $('#siteGroup') ? $('#siteGroup').value : '';
+  const gset = new Set(groupUrls(gsel).map(u => u.replace(/\/$/, '').toLowerCase()));
   const list = SITE_LIB.filter(s =>
+    (!gsel || gset.has(String(s.url).replace(/\/$/, '').toLowerCase())) &&
     (!cat || s.cat === cat) &&
     (!net || (net === 'ok' ? s.net_ok === true : s.net_ok === false)) &&
     (!q || (s.name + s.url + (s.desc||'') + (s.use||'')).toLowerCase().includes(q)));
@@ -633,17 +713,21 @@ function renderSites() {
 $('#siteSearch').addEventListener('input', renderSites);
 $('#siteCat').addEventListener('change', renderSites);
 if ($('#siteNet')) $('#siteNet').addEventListener('change', renderSites);
-$('#btnImportPicked').addEventListener('click', async () => {
-  const urls = $$('.sitePick').filter(c => c.checked).map(c => c.value);
-  if (!urls.length) { status('先勾选网站'); return; }
-  const btn = $('#btnImportPicked'); btn.disabled = true; status('导入中');
+async function importSites(urls) {
+  if (!urls || !urls.length) { status('没有可加入的网站'); return; }
+  status('导入中');
   try {
     const d = await api('/api/sites/import', {method:'POST', body:{urls}});
     status('已加入信源 ' + d.added + ' 个');
     $('#siteNote').textContent = '已加入信源 ' + d.added + ' 个（共 ' + d.total_sources + ' 个）';
     SRC_N = d.total_sources || SRC_N + d.added; syncGuide();
   } catch (e) { status('导入失败'); }
-  finally { btn.disabled = false; }
+}
+$('#btnImportPicked').addEventListener('click', async () => {
+  const urls = $$('.sitePick').filter(c => c.checked).map(c => c.value);
+  if (!urls.length) { status('先勾选网站'); return; }
+  const btn = $('#btnImportPicked'); btn.disabled = true;
+  try { await importSites(urls); } finally { btn.disabled = false; }
 });
 $('#btnPickFiltered').addEventListener('click', () => {
   const boxes = $$('.sitePick');
@@ -756,10 +840,21 @@ async function loadGroup() {
     return;
   }
   empty.hidden = true; main.hidden = false;
-  $('#grpTitle').textContent = r.name || '小组';
+  $('#grpTitle').textContent = r.project || r.name || '小组';
   $('#grpCodeView').textContent = r.code || '—';
   $('#grpMeta').textContent = (r.members || []).length + ' 人 · 你的身份：' +
-    (r.role === 'lead' ? '组长' : '组员');
+    (r.role === 'lead' ? '组长' : '组员') +
+    (r.share_pool ? ' · 共享信源池已开' : '');
+  const pool = $('#grpPool');
+  if (pool) {
+    pool.hidden = r.role !== 'lead';
+    const cb = $('#grpSharePool');
+    if (cb) cb.checked = !!r.share_pool;
+    const pn = $('#grpPoolNote');
+    if (pn) pn.textContent = r.share_pool
+      ? '组员采集时会把你这批站并进去（只读，改不了你的信源）'
+      : '不开也能用：组员各自圈自己的站';
+  }
   $('#grpStat').textContent = '未读 ' + (r.unread || 0) + ' · 待确认 ' + (r.need_ack || 0);
 
   const dot = $('#tabGroupDot');
@@ -799,9 +894,20 @@ async function loadGroup() {
       ' <span class="rc-bar"><i style="width:' + rp + '%"></i></span></span>' +
       (showAck ? '<span class="rc">确认 ' + (p.ack_n || 0) +
         ' <span class="rc-bar"><i class="ack" style="width:' + ap + '%"></i></span></span>' : '') +
+      '<span class="prog">进度 ' + (p.progress || 0) + '%' +
+      ' <span class="prog-bar"><i style="width:' + (p.progress || 0) + '%"></i></span></span>' +
       (mine.ack_at ? '<span class="pill ok">你已确认</span>'
         : needAck ? '<button class="mini ackBtn" data-id="' + p.id + '">确认收到</button>'
         : (p.is_mine ? '<span class="pill idle">我发出的</span>' : '')) +
+      (p.is_mine && (k === 'task' || k === 'doc') && (p.peers || []).length
+        ? '<span class="peers">' + p.peers.map(x =>
+            esc((x.person || '').slice(0, 6)) + ' ' + (x.progress || 0) + '%' +
+            (x.ack ? '·已确认' : x.read ? '·已读' : '·未读')).join('　') + '</span>' : '') +
+      (needAck ? '<span class="prog-sel" data-id="' + p.id + '">' +
+        [0, 25, 50, 75, 100].map(v =>
+          '<button class="pbtn' + ((mine.progress || 0) === v ? ' on' : '') +
+          '" data-id="' + p.id + '" data-v="' + v + '">' + v + '</button>').join('') +
+        '</span>' : '') +
       '</div></div>';
   }).join('') || '<p class="empty">组里还没有下达。写一条，或者把最新采集交付上去。</p>';
 
@@ -812,6 +918,11 @@ async function loadGroup() {
   $$('#grpPosts .ackBtn').forEach(b => b.addEventListener('click', async () => {
     await api('/api/group/read', {method: 'POST', body: {id: +b.dataset.id, ack: true}});
     await loadGroup();
+  }));
+  $$('#grpPosts .pbtn').forEach(b => b.addEventListener('click', async () => {
+    const r2 = await api('/api/group/progress', {method: 'POST',
+      body: {id: +b.dataset.id, pct: +b.dataset.v}});
+    if (r2.ok) { status('进度 ' + r2.progress + '%'); await loadGroup(); }
   }));
 }
 
@@ -852,10 +963,15 @@ if ($('#btnGrpJoin')) $('#btnGrpJoin').addEventListener('click', async () => {
   await loadGroup();
 });
 if ($('#btnGrpCopy')) $('#btnGrpCopy').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText((GROUP.code || ''));
-    status('邀请码已复制');
-  } catch (e) { status('复制失败，手动选一下'); }
+  const url = location.origin + '/?g=' + (GROUP.code || '');
+  try { await navigator.clipboard.writeText(url); status('加入链接已复制，发给谁谁点开就进'); }
+  catch (e) { status('复制失败：' + url); }
+});
+if ($('#grpSharePool')) $('#grpSharePool').addEventListener('change', async (e) => {
+  const r = await api('/api/group/share', {method: 'POST',
+    body: {gid: GROUP.gid, on: e.target.checked}});
+  if (r.ok) { status(r.share_pool ? '共享信源池已开' : '共享信源池已关'); await loadGroup(); }
+  else { e.target.checked = !e.target.checked; status(r.error || '失败'); }
 });
 if ($('#btnGrpPost')) $('#btnGrpPost').addEventListener('click', () => {
   groupPost(($('#grpKind') || {}).value || 'note');
@@ -1268,6 +1384,22 @@ if ($('#btnReportGo')) $('#btnReportGo').addEventListener('click', () => showTab
 /* 初始化 */
 (async function init() {
   await ensureIdentity();
+  // 组长下发的链接：?g=CODE 点开就进组，不用再去要邀请码
+  const gCode = new URLSearchParams(location.search).get('g');
+  if (gCode) {
+    try {
+      const d = await api('/api/group/autojoin?code=' + encodeURIComponent(gCode) +
+                          '&shown=' + encodeURIComponent(myName()));
+      if (d && d.ok) {
+        status('已进入小组「' + (d.name || '') + '」');
+        history.replaceState(null, '', location.pathname + '#group');
+      } else if (d && d.error) {
+        status(d.error);
+      }
+    } catch (e) { /* 进组失败不拦着用别的功能 */ }
+  }
+  const seed = new URLSearchParams(location.search).get('q');
+  if (seed) addKws(seed.split(/[\s,，、]+/), false);
   await showTab(location.hash.slice(1) || 'run');
   await loadTemplates();
   await loadLlmStatus();

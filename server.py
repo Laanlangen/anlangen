@@ -357,6 +357,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/group":
             self._json(store.group_of(_owner(self)))
             return
+        if path == "/api/group/autojoin":
+            # 下发链接里带的组：点开就进，不用先要邀请码再手动加群
+            code = (qs.get("code") or [""])[0]
+            me = _owner(self)
+            shown = (qs.get("shown") or [""])[0]
+            if me == "anon":
+                self._json({"error": "先领一张身份卡", "in_group": False}, 400)
+                return
+            got = store.group_join(code, me, shown)
+            if got.get("ok"):
+                store.log_event(me, "group_join", got["gid"])
+            self._json(got, 200 if got.get("ok") else 404)
+            return
         if path == "/api/vision/providers":
             # 能「看图」的服务商：前端据此决定先试模型还是直接本地 OCR
             self._json({"providers": [{"id": k, "model": v, "label": vision.VISION_LABELS.get(k, k)}
@@ -397,7 +410,19 @@ class Handler(BaseHTTPRequestHandler):
                                "application/json; charset=utf-8")
             return
         if path == "/api/sources":
-            self._json({"sources": [s.to_dict() for s in store.get_sources(_owner(self))]})
+            o = _owner(self)
+            own = store.get_sources(o)
+            merged = store.get_sources(o, include_shared=True)
+            mine_urls = {(x.url or "").rstrip("/").lower() for x in own}
+            out = []
+            for x in merged:
+                d = x.to_dict()
+                d["shared"] = (x.url or "").rstrip("/").lower() not in mine_urls
+                out.append(d)
+            self._json({"sources": out})
+            return
+        if path == "/api/sitegroups":
+            self._json({"groups": store.site_groups(_owner(self))})
             return
         if path == "/api/usage":
             # 站主专属：多少人来过、各自做了什么。分享出去的链接看不到这里。
@@ -514,6 +539,38 @@ class Handler(BaseHTTPRequestHandler):
             if got.get("ok"):
                 store.log_event(me, "deliver" if body.get("kind") in ("digest", "doc") else "post",
                                 got["id"])
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/group/progress":
+            me = _owner(self)
+            got = store.group_progress(int(body.get("id") or 0), me, int(body.get("pct") or 0))
+            if got.get("ok"):
+                store.log_event(me, "progress", str(body.get("pct")))
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/group/share":
+            got = store.group_share_pool(body.get("gid") or "", _owner(self),
+                                         bool(body.get("on")))
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/group/dispatch":
+            me = _owner(self)
+            if me == "anon":
+                self._json({"ok": False, "error": "先领一张身份卡再下发"}, 400)
+                return
+            got = store.group_dispatch(me, body.get("shown") or "",
+                                       body.get("project") or "",
+                                       body.get("title") or "（未命名下达）",
+                                       body.get("body") or "", body.get("due") or "",
+                                       body.get("kind") or "task")
+            if got.get("ok"):
+                store.log_event(me, "dispatch", got["code"])
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/sitegroups":
+            op = body.get("op") or ""
+            got = store.site_group_op(op, _owner(self), body.get("name") or "",
+                                      body.get("urls") or [], body.get("newname") or "")
             self._json(got, 200 if got.get("ok") else 400)
             return
         if path == "/api/group/read":

@@ -132,6 +132,20 @@ CREATE TABLE IF NOT EXISTS group_reads (
     ack_at  TEXT,
     PRIMARY KEY (post_id, person)
 );
+
+-- 网站库的「自定义分组」：只影响挑选与视图，不影响采集范围
+CREATE TABLE IF NOT EXISTS site_groups (
+    owner      TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    created_at TEXT,
+    PRIMARY KEY (owner, name)
+);
+CREATE TABLE IF NOT EXISTS site_group_items (
+    owner TEXT NOT NULL,
+    name  TEXT NOT NULL,
+    url   TEXT NOT NULL,
+    PRIMARY KEY (owner, name, url)
+);
 """
 
 
@@ -204,6 +218,20 @@ class Store:
                 if "owner" not in have:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN owner TEXT DEFAULT ''")
                 self._conn.commit()
+        self._ensure_group_columns()
+
+    def _ensure_group_columns(self) -> None:
+        """小组是后加的：老库要补列，不能让人重建库。"""
+        want = {"groups": {"project": "TEXT", "share_pool": "INTEGER DEFAULT 0"},
+                "group_reads": {"progress": "INTEGER DEFAULT 0"}}
+        with self._lock:
+            for table, cols in want.items():
+                have = {r["name"] for r in self._conn.execute(
+                    f"PRAGMA table_info({table})").fetchall()}
+                for col, typ in cols.items():
+                    if col not in have:
+                        self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            self._conn.commit()
 
     # ---------------------------------------------------------------- 迁移
     def _migrate_legacy_json(self) -> None:
@@ -236,15 +264,40 @@ class Store:
             pass
 
     # ---------------------------------------------------------------- sources
-    def get_sources(self, owner: Optional[str] = None) -> List[Source]:
-        """owner=None：全部（站主视角/导出）；传人：只看这个人的信源。"""
+    def get_sources(self, owner: Optional[str] = None,
+                    include_shared: bool = False) -> List[Source]:
+        """owner=None：全部（站主视角/导出）；传人：只看这个人的信源。
+
+        include_shared=True：再并上「我所在、且开了共享的组」里组长圈定的站（只读）。
+        一个人的重复劳动就是这么省掉的——组长圈一次，全组可采。
+        """
         with self._lock:
             if owner is None:
                 rows = self._conn.execute("SELECT data FROM sources ORDER BY rowid").fetchall()
             else:
                 rows = self._conn.execute(
                     "SELECT data FROM sources WHERE owner=? ORDER BY rowid", (owner,)).fetchall()
-        return [Source.from_dict(json.loads(r["data"])) for r in rows]
+                if include_shared and owner:
+                    rows = list(rows) + self._conn.execute(
+                        "SELECT s.data FROM sources s WHERE s.owner IN ("
+                        " SELECT l.person FROM group_members me"
+                        " JOIN groups g ON g.gid=me.gid AND COALESCE(g.share_pool,0)=1"
+                        " JOIN group_members l ON l.gid=g.gid AND l.role='lead'"
+                        " WHERE me.person=? AND l.person<>?)"
+                        " AND s.owner<>? ORDER BY s.rowid",
+                        (owner, owner, owner)).fetchall()
+        out, seen = [], set()
+        for r in rows:
+            s = Source.from_dict(json.loads(r["data"]))
+            if owner is None:          # 全站视角：原样返回，不做去重（导出要看到每个人各一份）
+                out.append(s)
+                continue
+            key = (s.url or "").rstrip("/").lower()
+            if key in seen:            # 个人视角：共享池与自己的重叠时只留一份
+                continue
+            seen.add(key)
+            out.append(s)
+        return out
 
     def put_source(self, s: Source, owner: str = "") -> None:
         d = s.to_dict()
@@ -662,20 +715,39 @@ class Store:
                 " (SELECT id FROM group_posts WHERE gid=?)", (person, gid)).fetchall()}
             stat = {}
             # 回执只算「别人」：发起人自己那一格不算已读，否则 1/2 会被读成有组员看过
-            for r in self._conn.execute(
-                    "SELECT r.post_id AS pid, COUNT(*) AS n,"
-                    " SUM(CASE WHEN r.ack_at IS NOT NULL THEN 1 ELSE 0 END) AS a"
-                    " FROM group_reads r JOIN group_posts p ON p.id=r.post_id"
-                    " WHERE p.gid=? AND r.person<>p.sender GROUP BY r.post_id",
-                    (gid,)).fetchall():
-                stat[r["pid"]] = {"read": r["n"], "ack": r["a"] or 0}
+            agg = self._conn.execute(
+                "SELECT r.post_id AS pid, COUNT(*) AS n,"
+                " SUM(CASE WHEN r.ack_at IS NOT NULL THEN 1 ELSE 0 END) AS a,"
+                " COALESCE(AVG(CASE WHEN r.progress>0 THEN r.progress END),0) AS pg"
+                " FROM group_reads r JOIN group_posts p ON p.id=r.post_id"
+                " WHERE p.gid=? AND r.person<>p.sender GROUP BY r.post_id",
+                (gid,)).fetchall()
+            for r in agg:
+                stat[r["pid"]] = {"read": r["n"], "ack": r["a"] or 0,
+                                  "prog": round(r["pg"] or 0)}
+            # 每一条下达 × 每个组员的状态：组长要能一眼看出谁卡在 50%
+            per = self._conn.execute(
+                "SELECT r.post_id AS pid, r.person AS person, r.progress AS pg,"
+                " r.ack_at AS ack, r.read_at AS rd FROM group_reads r"
+                " JOIN group_posts p ON p.id=r.post_id WHERE p.gid=?",
+                (gid,)).fetchall()
+            for x in per:
+                stat.setdefault(x["pid"], {"read": 0, "ack": 0, "prog": 0}) \
+                    .setdefault("peers", []).append(
+                        {"person": x["person"], "progress": x["pg"] or 0,
+                         "ack": bool(x["ack"]), "read": bool(x["rd"])})
         role = next((m["role"] for m in members if m["person"] == person), "member")
         for p in posts:
             p["mine"] = reads.get(p["id"], {})
             p["read_n"] = stat.get(p["id"], {}).get("read", 0)
             p["ack_n"] = stat.get(p["id"], {}).get("ack", 0)
+            p["progress"] = stat.get(p["id"], {}).get("prog", 0)
+            p["peers"] = [x for x in stat.get(p["id"], {}).get("peers", [])
+                          if x["person"] != p.get("sender")]
             p["is_mine"] = p.get("sender") == person
         return {"in_group": True, "gid": gid, "name": row["name"], "code": row["code"],
+                "project": row["project"] if "project" in row.keys() else "",
+                "share_pool": bool(row["share_pool"]) if "share_pool" in row.keys() else False,
                 "owner": row["owner"], "role": role, "members": members, "posts": posts,
                 "unread": sum(1 for p in posts
                               if not p["is_mine"] and not p["mine"].get("read_at")),
@@ -730,6 +802,131 @@ class Store:
             self._conn.commit()
         return {"ok": True}
 
+    def group_progress(self, post_id: int, person: str, pct: int) -> Dict:
+        """把「这一步做到几成」记成百分比：0/25/50/75/100。"""
+        pct = max(0, min(100, int(pct)))
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            row = self._conn.execute("SELECT gid FROM group_posts WHERE id=?",
+                                     (post_id,)).fetchone()
+            if not row:
+                return {"ok": False, "error": "这条下达不存在"}
+            mem = self._conn.execute("SELECT 1 FROM group_members WHERE gid=? AND person=?",
+                                     (row["gid"], person)).fetchone()
+            if not mem:
+                return {"ok": False, "error": "你不在这个小组里"}
+            self._conn.execute(
+                "INSERT INTO group_reads(post_id,person,read_at,progress) VALUES(?,?,?,?)"
+                " ON CONFLICT(post_id,person) DO UPDATE SET"
+                " read_at=COALESCE(group_reads.read_at,excluded.read_at), progress=excluded.progress",
+                (post_id, person, now, pct))
+            self._conn.commit()
+        return {"ok": True, "progress": pct}
+
+    def group_share_pool(self, gid: str, person: str, on: bool) -> Dict:
+        """组长把「我圈的信源」对全组开放，成员只读可采、不能改。"""
+        with self._lock:
+            lead = self._conn.execute(
+                "SELECT 1 FROM group_members WHERE gid=? AND person=? AND role='lead'",
+                (gid, person)).fetchone()
+            if not lead:
+                return {"ok": False, "error": "只有组长能开共享池"}
+            self._conn.execute("UPDATE groups SET share_pool=? WHERE gid=?",
+                               (1 if on else 0, gid))
+            self._conn.commit()
+        return {"ok": True, "share_pool": bool(on)}
+
+    def group_dispatch(self, owner: str, shown: str, project: str, title: str,
+                       body: str = "", due: str = "", kind: str = "task") -> Dict:
+        """下发即建组：不用先建群、也不用把邀请码一个个发出去。
+
+        同一个项目名复用同一个组（后续跟进都落在同一条链上），返回一条「点开就进组」的链接。
+        """
+        project = (project or title or "未命名项目").strip()[:40]
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT gid,code FROM groups WHERE owner=? AND COALESCE(project,'')=?",
+                (owner, project)).fetchone()
+        if row:
+            gid, code = row["gid"], row["code"]
+            # 组长自己保证在组里（老组可能建了没写）
+            with self._lock:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO group_members(gid,person,role,shown,joined_at,last_seen)"
+                    " VALUES(?,?,?,?,?,?)", (gid, owner, "lead", shown[:24], now, now))
+                self._conn.commit()
+        else:
+            got = self.group_create(project, owner, shown)
+            gid, code = got["gid"], got["code"]
+            with self._lock:
+                self._conn.execute("UPDATE groups SET project=? WHERE gid=?", (project, gid))
+                self._conn.commit()
+        post = self.group_post(gid, owner, shown, kind, title, body, "", due, project)
+        return {"ok": bool(post.get("ok")), "gid": gid, "code": code,
+                "project": project, "id": post.get("id"),
+                "link": "/?g=" + code}
+
+    # ---------------------------------------------------------------- 网站库分组
+    def site_groups(self, owner: str) -> List[Dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT g.name AS name, COUNT(i.url) AS n FROM site_groups g"
+                " LEFT JOIN site_group_items i ON i.owner=g.owner AND i.name=g.name"
+                " WHERE g.owner=? GROUP BY g.name ORDER BY g.created_at", (owner,)).fetchall()
+            items = self._conn.execute(
+                "SELECT name,url FROM site_group_items WHERE owner=? ORDER BY rowid",
+                (owner,)).fetchall()
+        by = {}
+        for it in items:
+            by.setdefault(it["name"], []).append(it["url"])
+        return [{"name": r["name"], "count": r["n"], "urls": by.get(r["name"], [])}
+                for r in rows]
+
+    def site_group_op(self, op: str, owner: str, name: str,
+                      urls: Optional[List[str]] = None, newname: str = "") -> Dict:
+        name = (name or "").strip()[:24]
+        urls = [u for u in (urls or []) if u]
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            if op == "create":
+                if not name:
+                    return {"ok": False, "error": "分组名不能空"}
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO site_groups(owner,name,created_at) VALUES(?,?,?)",
+                    (owner, name, now))
+            elif op == "rename":
+                newname = (newname or "").strip()[:24]
+                if not name or not newname:
+                    return {"ok": False, "error": "名字不能空"}
+                self._conn.execute("UPDATE site_groups SET name=? WHERE owner=? AND name=?",
+                                   (newname, owner, name))
+                self._conn.execute("UPDATE site_group_items SET name=? WHERE owner=? AND name=?",
+                                   (newname, owner, name))
+            elif op == "delete":
+                self._conn.execute("DELETE FROM site_group_items WHERE owner=? AND name=?",
+                                   (owner, name))
+                self._conn.execute("DELETE FROM site_groups WHERE owner=? AND name=?",
+                                   (owner, name))
+            elif op in ("add", "remove"):
+                if not name:
+                    return {"ok": False, "error": "先选分组"}
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO site_groups(owner,name,created_at) VALUES(?,?,?)",
+                    (owner, name, now))
+                if op == "add":
+                    self._conn.executemany(
+                        "INSERT OR IGNORE INTO site_group_items(owner,name,url) VALUES(?,?,?)",
+                        [(owner, name, u) for u in urls])
+                else:
+                    self._conn.executemany(
+                        "DELETE FROM site_group_items WHERE owner=? AND name=? AND url=?",
+                        [(owner, name, u) for u in urls])
+            else:
+                return {"ok": False, "error": "未知操作"}
+            self._conn.commit()
+        return {"ok": True, "groups": self.site_groups(owner)}
+
     def group_code(self, gid: str) -> str:
         with self._lock:
             r = self._conn.execute("SELECT code FROM groups WHERE gid=?", (gid,)).fetchone()
@@ -740,14 +937,15 @@ class Store:
         since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
         with self._lock:
             gs = [dict(r) for r in self._conn.execute(
-                "SELECT gid,name,code,created_at FROM groups ORDER BY created_at DESC").fetchall()]
+                "SELECT gid,name,code,project,share_pool,created_at FROM groups"
+                " ORDER BY created_at DESC").fetchall()]
             members = [dict(r) for r in self._conn.execute(
                 "SELECT gid,person,role,shown,joined_at,last_seen FROM group_members").fetchall()]
             posts = [dict(r) for r in self._conn.execute(
                 "SELECT id,gid,ts,sender,kind,title,due FROM group_posts"
                 " ORDER BY id DESC LIMIT 300").fetchall()]
             reads = [dict(r) for r in self._conn.execute(
-                "SELECT post_id,person,read_at,ack_at FROM group_reads").fetchall()]
+                "SELECT post_id,person,read_at,ack_at,progress FROM group_reads").fetchall()]
             # 每人的采集/产出：只统计 7 天内的真实事件（events 按设备号记，靠 visits 归到人）
             ev = {}
             for r in self._conn.execute(
@@ -782,6 +980,15 @@ class Store:
                 if not hit or not hit.get("read_at"):
                     unread += 1
             acked = len([r for r in mine_reads if r.get("ack_at")])
+            # 我手上这些活做到几成（只算别人派给我的）
+            my_tasks = [p for p in posts
+                        if p["kind"] in ("task", "doc") and p["sender"] != person
+                        and any(m["gid"] == p["gid"] for m in ms)]
+            prs = []
+            for p in my_tasks:
+                hit = next((r for r in mine_reads if r["post_id"] == p["id"]), None)
+                prs.append((hit or {}).get("progress") or 0)
+            prog = round(sum(prs) / len(prs)) if prs else 0
             rows.append({
                 "person": person,
                 "shown": ms[0].get("shown") or person[:8],
@@ -799,6 +1006,8 @@ class Store:
                                  if p["sender"] == person and p["kind"] == "digest"]),
                 "unread": unread,
                 "acks": acked,
+                "progress": prog,
+                "tasks": len(my_tasks),
             })
         rows.sort(key=lambda r: (r["unread"] == 0, r["last_seen"]), reverse=True)
         matrix = []
@@ -810,8 +1019,39 @@ class Store:
                 "read": [r["person"] for r in rlist if r.get("read_at")],
                 "ack": [r["person"] for r in rlist if r.get("ack_at")],
                 "total": len([m for m in members if m["gid"] == p["gid"]]),
+                "progress": (round(sum([r.get("progress") or 0 for r in rlist]) /
+                                   max(1, len(rlist))) if rlist else 0),
+                "members": [{"person": m["person"], "shown": m.get("shown") or m["person"][:8],
+                             "read": bool(next((x for x in rlist if x["person"] == m["person"]
+                                                and x.get("read_at")), None)),
+                             "ack": bool(next((x for x in rlist if x["person"] == m["person"]
+                                               and x.get("ack_at")), None)),
+                             "progress": next((x.get("progress") or 0 for x in rlist
+                                               if x["person"] == m["person"]), 0)}
+                            for m in members if m["gid"] == p["gid"] and m["person"] != p["sender"]],
             })
-        return {"groups": gs, "members": rows, "posts": matrix,
+        # 项目树：项目 → 分支（每条下达 → 成员状态）。管理者的跟进视角就长这样
+        projects = []
+        for g in gs:
+            gp = [p for p in matrix if p["gid"] == g["gid"]]
+            gm = [m for m in members if m["gid"] == g["gid"]]
+            prog = round(sum([p.get("progress") or 0 for p in gp]) / len(gp)) if gp else 0
+            exp = sum(max(0, len(gm) - 1) for p in gp if p["kind"] in ("task", "doc"))
+            ok = sum(len(p["ack"]) for p in gp if p["kind"] in ("task", "doc"))
+            projects.append({
+                "gid": g["gid"], "project": g.get("project") or g["name"],
+                "name": g["name"], "code": g["code"], "share_pool": bool(g.get("share_pool")),
+                "members": [{"person": m["person"], "shown": m.get("shown") or m["person"][:8],
+                             "role": m["role"]} for m in gm],
+                "tasks": [{"id": p["id"], "title": p["title"], "kind": p["kind"],
+                           "due": p["due"], "progress": p.get("progress") or 0,
+                           "read": len(p["read"]), "ack": len(p["ack"]),
+                           "total": max(0, p["total"] - 1),
+                           "members": p.get("members") or []} for p in gp],
+                "progress": prog,
+                "ack_rate": round(100.0 * ok / exp, 1) if exp else 0.0,
+            })
+        return {"groups": gs, "members": rows, "posts": matrix, "projects": projects,
                 "window_days": days,
                 "stats": {
                     "people": len(rows),

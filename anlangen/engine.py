@@ -88,7 +88,7 @@ class Engine:
         return probe_mod.probe(url)
 
     def list_sources(self) -> List[Source]:
-        return self.store.get_sources(self.owner or None)
+        return self.store.get_sources(self.owner or None, include_shared=True)
 
     def remove_source(self, url: str) -> bool:
         return self.store.remove_source(url, self.owner or None)
@@ -128,7 +128,7 @@ class Engine:
                 src.enabled = True
                 sources.append(src)
         else:
-            sources = [s for s in self.store.get_sources(self.owner or None) if s.enabled]
+            sources = [s for s in self.store.get_sources(self.owner or None, include_shared=True) if s.enabled]
         template = template or (self.store.get_templates() or [Template.internship()])[0]
         kws = keywords or template.keywords
 

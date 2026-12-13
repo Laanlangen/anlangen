@@ -4,7 +4,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': 
 const LS = 'anlangen.admin';
 const URL_TOKEN = new URLSearchParams(location.search).get('token') || '';
 let TOKEN = URL_TOKEN || localStorage.getItem(LS) || '';
-let TIMER = null, DATA = null;
+let TIMER = null, DATA = null, DAYS = 7, LAST_LINK = '';
 
 function ago(ts) {
   if (!ts) return '—';
@@ -40,15 +40,53 @@ function render(d) {
     '<div><div class="k">' + esc(k) + '</div><div class="v' + (warn ? ' warn' : '') + '">' +
     esc(v) + '</div><div class="d">' + esc(dd) + '</div></div>').join('');
 
+  // 窗口：1/3/5/7 天，同一套口径横着看
+  const wins = $('#wins');
+  if (wins) wins.innerHTML = [1, 3, 5, 7].map(n =>
+    '<button data-d="' + n + '" class="' + (n === DAYS ? 'on' : '') + '">近 ' + n + ' 天</button>').join('');
+
+  // 项目树：项目 → 下达 → 每个人
+  const projs = d.projects || [];
+  $('#projects').innerHTML = projs.length ? projs.map(pj => {
+    return '<div class="proj"><div class="proj-head">' +
+      '<span class="proj-name">' + esc(pj.project || pj.name) + '</span>' +
+      pill((pj.members || []).length + ' 人', '') +
+      (pj.share_pool ? pill('共享信源池', 'ok') : '') +
+      '<span class="proj-pct">完成度 ' + (pj.progress || 0) + '% · 确认率 ' +
+      (pj.ack_rate || 0) + '%</span></div>' +
+      (pj.tasks || []).map((t, i) => {
+        const total = Math.max(0, t.total || 0);
+        const kids = (t.members || []).map(m =>
+          '<div class="kid"><span>' + esc(m.shown) + '</span>' +
+          '<span class="st">' +
+          (m.ack ? '<span class="pill ok">已确认</span>'
+            : m.read ? '<span class="pill">已读</span>' : '<span class="pill idle">未读</span>') +
+          '<span class="matrix"><i class="' + (m.progress >= 100 ? 'a' : m.progress > 0 ? 'r' : 'n') + '"></i></span>' +
+          '<span class="mono">' + (m.progress || 0) + '%</span></span></div>').join('') ||
+          '<div class="kid"><span class="mono">还没有组员点开</span></div>';
+        return '<div class="proj-branch">' +
+          '<div class="branch-line"><span class="mono">└ ' + (i + 1) + '</span>' +
+          '<span class="t">' + esc(t.title || '(未命名)') + '</span>' +
+          pill(t.kind === 'task' ? '任务' : t.kind === 'doc' ? '文档' : '交付',
+               t.kind === 'task' ? 'warn' : 'ok') +
+          (t.due ? '<span class="mono">截止 ' + esc(t.due) + '</span>' : '') +
+          '<span class="st" style="margin-left:auto;font-size:10px;color:var(--ink-2)">' +
+          '读 ' + (t.read || 0) + '/' + total + ' · 确认 ' + (t.ack || 0) + '/' + total +
+          ' · ' + (t.progress || 0) + '%</span></div>' +
+          '<div class="branch-kids">' + kids + '</div></div>';
+      }).join('') + '</div>';
+  }).join('') : '<p class="con-note">还没有项目。上面写一件事、点「生成链接并下发」，这里就会长出项目树。</p>';
+
   // 成员表
   const rows = d.members || [];
   $('#members').innerHTML = rows.length ? '<table class="con-tbl"><thead><tr>' +
-    ['成员', '组 / 角色', '最近在线', '采集轮次', '新增信源', '情报条数', '发出', '未读', '确认', '状态']
+    ['成员', '组 / 角色', '最近在线', '采集轮次', '新增信源', '情报条数', '发出', '未读', '确认', '进度', '状态']
       .map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
     rows.map(m => {
       const stale = !m.last_seen || (Date.now() - new Date(String(m.last_seen).replace(' ', 'T')).getTime()) > 86400000 * 3;
       const silent = !m.runs && !m.delivers && !m.posts && !m.intel;
-      const state = silent ? (m.acks ? pill('只读 · 未产出', 'warn') : pill('还没动过', 'warn'))
+      const touched = m.acks || m.progress || (m.tasks && m.unread === 0);
+      const state = silent ? (touched ? pill('只读 · 未产出', 'warn') : pill('还没动过', 'warn'))
         : (!m.runs && !m.intel ? pill('只用协作', 'ok')
           : (m.unread > 2 ? pill('积压 ' + m.unread, 'warn')
             : (stale ? pill('3 天未上线', 'idle') : pill('在用', 'ok'))));
@@ -63,6 +101,7 @@ function render(d) {
         '<td class="n">' + (m.posts || 0) + '</td>' +
         '<td class="n' + (m.unread ? ' red' : '') + '">' + (m.unread || 0) + '</td>' +
         '<td class="n">' + (m.acks || 0) + '</td>' +
+        '<td class="n">' + (m.progress || 0) + '%</td>' +
         '<td>' + state + '</td></tr>';
     }).join('') + '</tbody></table>'
     : '<p class="con-note">还没有小组。用户端「小组」标签里建一个，这里就会长出来。</p>';
@@ -143,7 +182,7 @@ function render(d) {
 
 async function refresh(showErr) {
   try {
-    const d = await get('/api/console/overview?days=7');
+    const d = await get('/api/console/overview?days=' + DAYS);
     if (d.error) throw new Error(d.error);
     $('#gate').hidden = true; $('#main').hidden = false;
     render(d);
@@ -154,6 +193,40 @@ async function refresh(showErr) {
   }
 }
 function _isBad(e) { return /令牌|403/.test(String(e && e.message)); }
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('#wins button');
+  if (!b) return;
+  DAYS = +b.dataset.d || 7;
+  refresh(false);
+});
+
+$('#btnDispatch').addEventListener('click', async () => {
+  const project = ($('#dProject').value || '').trim();
+  const title = ($('#dTitle').value || '').trim();
+  if (!title) { $('#dispNote').textContent = '先写清这件事是什么'; $('#dTitle').focus(); return; }
+  const r = await fetch('/api/group/dispatch?token=' + encodeURIComponent(TOKEN), {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({project, title, body: ($('#dBody').value || ''),
+                          due: ($('#dDue').value || ''), kind: 'task'}),
+  }).then(x => x.json()).catch(() => ({}));
+  if (!r.ok) {
+    $('#dispNote').textContent = r.error || '下发失败';
+    return;
+  }
+  LAST_LINK = location.origin + r.link;
+  const cp = $('#btnDispatchCopy');
+  cp.hidden = false;
+  $('#dispNote').textContent = '已下发到「' + r.project + '」· 链接：' + LAST_LINK;
+  try { await navigator.clipboard.writeText(LAST_LINK); $('#dispNote').textContent += '（已复制）'; }
+  catch (e) {}
+  $('#dTitle').value = ''; $('#dBody').value = '';
+  refresh(false);
+});
+$('#btnDispatchCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(LAST_LINK); $('#dispNote').textContent = '已复制：' + LAST_LINK; }
+  catch (e) { $('#dispNote').textContent = LAST_LINK; }
+});
 
 $('#btnEnter').addEventListener('click', async () => {
   TOKEN = ($('#token').value || '').trim();
