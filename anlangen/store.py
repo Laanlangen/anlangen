@@ -19,6 +19,7 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
+from urllib.parse import urlparse
 
 from .config import STORE_FILE, AUDIT_FILE
 from .models import Source, Template, Profile
@@ -1064,6 +1065,183 @@ class Store:
                     "silent": len([r for r in rows
                                    if not r["runs"] and not r["posts"] and not r["intel"]]),
                 }}
+
+    # ---------------------------------------------------------------- 企业版数据台
+    def enterprise_overview(self, days: int = 7) -> Dict:
+        """企业版：多维度汇总。
+
+        这里不做「把计数排成一列」，而是把同一批事实按 时间 / 人 / 项目 / 交付 / 内容
+        各切一刀，五张视图互相能对上：趋势里少了的那几天，能在人那一格看到是谁不在；
+        项目卡在 50%，能在交付漏斗看到卡在「已读未确认」还是「确认未交付」。
+        """
+        days = max(1, min(90, 7 if days is None else int(days)))
+        base = self.group_console(days)
+        today = datetime.now().date()
+        start = today - timedelta(days=days - 1)
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        dts = [(start + timedelta(days=i)).isoformat() for i in range(days)]
+
+        with self._lock:
+            ev_daily = [dict(r) for r in self._conn.execute(
+                "SELECT substr(e.ts,1,10) d, e.kind k, COUNT(*) n FROM events e"
+                " JOIN visits v ON v.vid=e.vid WHERE e.ts>=? AND v.person<>'anon'"
+                " GROUP BY d,k", (since,)).fetchall()]
+            act_daily = {r["d"]: r["n"] for r in self._conn.execute(
+                "SELECT substr(e.ts,1,10) d, COUNT(DISTINCT v.person) n FROM events e"
+                " JOIN visits v ON v.vid=e.vid WHERE e.ts>=? AND v.person<>'anon'"
+                " GROUP BY d", (since,)).fetchall()}
+            post_daily = [dict(r) for r in self._conn.execute(
+                "SELECT substr(ts,1,10) d, kind k, COUNT(*) n FROM group_posts"
+                " WHERE ts>=? GROUP BY d,k", (since,)).fetchall()]
+            read_daily = {r["d"]: r["n"] for r in self._conn.execute(
+                "SELECT substr(read_at,1,10) d, COUNT(*) n FROM group_reads"
+                " WHERE read_at IS NOT NULL AND read_at>=? GROUP BY d", (since,)).fetchall()}
+            ack_daily = {r["d"]: r["n"] for r in self._conn.execute(
+                "SELECT substr(ack_at,1,10) d, COUNT(*) n FROM group_reads"
+                " WHERE ack_at IS NOT NULL AND ack_at>=? GROUP BY d", (since,)).fetchall()}
+            src_rows = [dict(r) for r in self._conn.execute(
+                "SELECT owner, category, COUNT(*) n FROM sources GROUP BY owner, category").fetchall()]
+            owner_src = {r["owner"]: r["n"] for r in self._conn.execute(
+                "SELECT owner, COUNT(*) n FROM sources GROUP BY owner").fetchall()}
+            pool_owners = [r["owner"] for r in self._conn.execute(
+                "SELECT owner FROM groups WHERE share_pool=1").fetchall()]
+            latest_rows = [dict(r) for r in self._conn.execute(
+                "SELECT k, v FROM kv WHERE k LIKE 'latest:%'").fetchall()]
+            active_days = {r["p"]: r["n"] for r in self._conn.execute(
+                "SELECT v.person p, COUNT(DISTINCT substr(e.ts,1,10)) n FROM events e"
+                " JOIN visits v ON v.vid=e.vid WHERE e.ts>=? AND v.person<>'anon'"
+                " GROUP BY p", (since,)).fetchall()}
+            over = self._conn.execute(
+                "SELECT COUNT(*) n FROM group_posts WHERE kind IN ('task','doc')"
+                " AND due IS NOT NULL AND due<>'' AND due<?",
+                (today.isoformat(),)).fetchone()["n"]
+
+        # ---- 时间维度：按天对齐，缺的那天补 0，不能靠「有点才有线」
+        def by_day(rows, keymap):
+            out = {d: {} for d in dts}
+            for r in rows:
+                if r["d"] in out:
+                    out[r["d"]][keymap(r["k"])] = out[r["d"]].get(keymap(r["k"]), 0) + r["n"]
+            return out
+
+        run_map = by_day([r for r in ev_daily if r["k"] in ("run_start", "run")], lambda k: "runs")
+        add_map = by_day([r for r in ev_daily if r["k"] in ("add_source", "import_sites")],
+                         lambda k: "sources")
+        post_map = by_day(post_daily, lambda k: k)
+        series = []
+        for d in dts:
+            series.append({
+                "d": d,
+                "runs": run_map[d].get("runs", 0),
+                "sources": add_map[d].get("sources", 0),
+                "read": read_daily.get(d, 0),
+                "ack": ack_daily.get(d, 0),
+                "digest": post_map[d].get("digest", 0),
+                "dispatch": (post_map[d].get("task", 0) + post_map[d].get("doc", 0)),
+                "active": act_daily.get(d, 0),
+            })
+
+        # ---- 内容维度：信源构成 + 情报来自哪些站
+        cat = {}
+        for r in src_rows:
+            cat[r["category"] or "未分类"] = cat.get(r["category"] or "未分类", 0) + r["n"]
+        src_total = sum(owner_src.values())
+        shared_total = sum(owner_src.get(o, 0) for o in pool_owners)
+        hosts = {}
+        for r in latest_rows:
+            try:
+                items = (json.loads(r["v"]) or {}).get("intel") or []
+            except (TypeError, ValueError):
+                continue
+            for it in items:
+                u = it.get("url") or it.get("source_url") or ""
+                if not u:
+                    continue
+                try:
+                    h = urlparse(u).netloc.replace("www.", "")
+                except ValueError:
+                    continue
+                if h:
+                    hosts[h] = hosts.get(h, 0) + 1
+
+        # ---- 交付维度：下达 → 已读 → 确认 → 交付（漏斗，逐级收缩）
+        posts = base["posts"]
+        tasks = [p for p in posts if p["kind"] in ("task", "doc")]
+        funnel = {
+            "dispatched": len(tasks),
+            "read": sum(len(p["read"]) for p in tasks),
+            "ack": sum(len(p["ack"]) for p in tasks),
+            "delivered": len([p for p in posts if p["kind"] == "digest"]),
+            "expected": sum(max(0, p["total"] - 1) for p in tasks),
+        }
+
+        # ---- 人维度：六个可对比的分量，各自按本次窗口内的最大值为 100 归一
+        DIMS = [("collect", "采集"), ("source", "信源"), ("output", "产出"),
+                ("collab", "协作"), ("progress", "进度"), ("stable", "出勤")]
+        RAW = {"collect": "runs", "source": "sources", "output": "intel",
+               "collab": "acks", "progress": "progress", "stable": "active_days"}
+        people = []
+        for m in base["members"]:
+            row = dict(m)
+            row["active_days"] = active_days.get(m["person"], 0)
+            row["project"] = m.get("group") or ""
+            people.append(row)
+        for key, _ in DIMS:
+            src = RAW[key]
+            top = max([p.get(src, 0) or 0 for p in people] or [0])
+            for p in people:
+                p.setdefault("score", {})[key] = (round(100.0 * (p.get(src, 0) or 0) / top)
+                                                  if top else 0)
+        W = {"collect": .2, "source": .15, "output": .25, "collab": .2,
+             "progress": .1, "stable": .1}
+        for p in people:
+            p["overall"] = round(sum(p["score"][k] * w for k, w in W.items()))
+
+        # ---- 风险：只列能立刻动手的三类
+        silent = [p for p in people if not p["runs"] and not p["intel"]]
+        unacked = sorted(people, key=lambda p: -(p.get("unread") or 0))[:5]
+        risk = {
+            "overdue": over,
+            "silent": [{"person": p["person"], "shown": p["shown"]} for p in silent],
+            "unread": [{"person": p["person"], "shown": p["shown"], "n": p.get("unread") or 0}
+                       for p in unacked if (p.get("unread") or 0) > 0],
+            "stalled": [{"project": pj["project"], "progress": pj["progress"]}
+                        for pj in base["projects"] if 0 < pj["progress"] < 100],
+        }
+
+        return {
+            "org": self.get_kv("org_name") or "企业数据台",
+            "window": {"days": days, "start": dts[0] if dts else "",
+                       "end": dts[-1] if dts else "", "dates": dts},
+            "kpi": {
+                "people": len(people),
+                "active": sum(1 for p in people if p.get("active_days")),
+                "runs": sum(p.get("runs") or 0 for p in people),
+                "intel": sum(p.get("intel") or 0 for p in people),
+                "delivers": sum(p.get("delivers") or 0 for p in people),
+                "ack_rate": base["stats"].get("ack_rate", 0),
+                "unread": sum(p.get("unread") or 0 for p in people),
+                "overdue": over,
+                "sources": src_total,
+                "projects": len(base["projects"]),
+            },
+            "series": series,
+            "dims": [{"key": k, "label": v} for k, v in DIMS],
+            "people": people,
+            "projects": base["projects"],
+            "funnel": funnel,
+            "content": {
+                "sources_total": src_total,
+                "shared": shared_total,
+                "personal": max(0, src_total - shared_total),
+                "categories": sorted([{"name": k, "n": v} for k, v in cat.items()],
+                                     key=lambda x: -x["n"])[:10],
+                "hosts": sorted([{"host": k, "n": v} for k, v in hosts.items()],
+                                key=lambda x: -x["n"])[:10],
+            },
+            "risk": risk,
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+        }
 
     # ---------------------------------------------------------------- 站主看板
     def stats(self, days: int = 30) -> Dict:

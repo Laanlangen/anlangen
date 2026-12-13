@@ -1,0 +1,193 @@
+/* anlangen 企业数据台 —— 与用户端同一套设计语汇（米白/墨黑/单一青绿/无渐变无阴影），
+   但密度、字号、栅格是「报表」而不是「阅读」：一切数字用 tabular-nums 对齐 */
+
+body.ent{background:var(--paper);font-size:12px}
+.ent-wrap{max-width:1280px;margin:0 auto;padding:0 32px 72px}
+
+/* ---------------- 门禁 ---------------- */
+.ent-gate{max-width:460px;margin:96px auto;padding:0 24px}
+.ent-gate-in{border:1px solid var(--line);background:var(--paper-2);padding:26px 26px 22px}
+.ent-gate-say{font-size:12px;color:var(--ink-2);margin:12px 0 18px;line-height:1.8}
+.ent-gate code{font-family:ui-monospace,monospace;font-size:11px;background:var(--accent-soft);
+  padding:1px 4px;color:var(--ink)}
+.ent-gate label{display:block;margin-bottom:14px}
+.ent-gate label span{display:block;font-size:10px;color:var(--ink-2);letter-spacing:.5px;margin-bottom:5px}
+.ent-gate input{width:100%;padding:9px 10px;border:1px solid var(--line);background:var(--paper);
+  font-family:ui-monospace,monospace;font-size:12px;color:var(--ink);outline:none}
+.ent-gate input:focus{border-color:var(--accent)}
+.ent-err{font-size:11px;color:var(--alert)}
+.ent-gate-note{font-size:10px;color:var(--ink-2);margin:18px 0 0;padding-top:14px;
+  border-top:1px dashed var(--line);line-height:1.8}
+
+/* ---------------- 顶栏 ---------------- */
+.ent-top{display:flex;align-items:flex-end;gap:24px;padding:22px 0 14px;border-bottom:1px solid var(--ink)}
+.ent-brand{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink-2)}
+.ent-brand i{font-style:normal;color:var(--accent);margin:0 4px}
+.ent-org{font-family:var(--serif);font-size:30px;font-weight:400;line-height:1.15;margin:4px 0 0;
+  cursor:text;border-bottom:1px dashed transparent}
+.ent-org:hover{border-bottom-color:var(--line)}
+.ent-org:focus{outline:none;border-bottom-color:var(--accent)}
+.ent-wins{display:flex;gap:0;margin-bottom:4px}
+.ent-wins button{background:none;border:1px solid var(--line);border-right:none;color:var(--ink-2);
+  font-family:var(--font);font-size:11px;padding:4px 12px;cursor:pointer}
+.ent-wins button:last-child{border-right:1px solid var(--line)}
+.ent-wins button.on{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.ent-acts{margin-left:auto;display:flex;gap:6px;margin-bottom:4px;flex-wrap:wrap}
+.ent-acts .mini{font-size:11px;border:1px solid var(--line);background:var(--paper-2);
+  color:var(--ink-2);padding:4px 10px;cursor:pointer;font-family:var(--font)}
+.ent-acts .mini:hover{border-color:var(--accent);color:var(--accent)}
+.ent-sub{font-size:11px;color:var(--ink-2);margin:10px 0 0}
+
+/* ---------------- 分区 ---------------- */
+.sect{margin-top:34px}
+.sect-h{display:flex;align-items:baseline;gap:10px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.sect-h .idx{font-family:ui-monospace,monospace;font-size:10px;color:var(--accent);letter-spacing:1px}
+.sect-h h2{font-family:var(--serif);font-size:15px;font-weight:400;margin:0}
+.sect-h em{font-style:normal;font-size:10px;color:var(--ink-2);margin-left:auto}
+
+.ents-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;align-items:start}
+.card{border:1px solid var(--line);background:var(--paper-2);padding:14px 16px 12px}
+.card.nopad{padding:0;overflow:hidden}
+.card.span-2{grid-column:span 2}
+.card-h{font-size:10px;letter-spacing:.5px;color:var(--ink-2);display:flex;gap:8px;
+  align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:10px}
+.card-h span{margin-left:auto;font-size:9px;opacity:.75;letter-spacing:0}
+.chart{margin:0 -4px}
+.chart svg{display:block;width:100%;height:auto}
+
+/* ---------------- KPI ---------------- */
+.kpi-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:1px;background:var(--line);
+  border:1px solid var(--line);margin-top:12px}
+.kpi-grid > div{background:var(--paper-2);padding:10px 12px 9px;min-width:0}
+.kpi-grid .k{font-size:9px;color:var(--ink-2);letter-spacing:.5px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.kpi-grid .v{font-family:var(--serif);font-size:26px;line-height:1.2;margin-top:2px;
+  font-variant-numeric:tabular-nums}
+.kpi-grid .v.warn{color:var(--alert)}
+.kpi-grid .v small{font-size:11px;color:var(--ink-2);font-family:var(--font);margin-left:2px}
+.kpi-grid .d{font-size:9px;color:var(--ink-2);margin-top:1px}
+.kpi-spark{margin-top:3px;opacity:.75}
+
+/* ---------------- 人员多维矩阵 ---------------- */
+.mx{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.mx th,.mx td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;font-size:11px;
+  vertical-align:middle}
+.mx th{font-size:9px;color:var(--ink-2);letter-spacing:.5px;font-weight:400;background:var(--paper);
+  position:sticky;top:0}
+.mx td.sc{width:44px;text-align:center}
+.mx .cell{display:block;height:20px;line-height:20px;text-align:center;font-size:10px;
+  color:var(--ink);background:var(--accent-soft)}
+.mx .cell.lv0{background:transparent;color:var(--ink-2);opacity:.5}
+.mx .who b{font-weight:500}
+.mx .who .mono{font-family:ui-monospace,monospace;font-size:9px;color:var(--ink-2);margin-left:4px}
+.mx .score{width:120px}
+.mx .score .bar{height:6px;background:var(--line);position:relative}
+.mx .score .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--accent)}
+.mx .score .n{font-size:10px;color:var(--ink-2)}
+
+/* ---------------- 项目 ---------------- */
+.proj2{border:1px solid var(--line);background:var(--paper-2);margin-bottom:10px}
+.proj2-h{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);
+  flex-wrap:wrap}
+.proj2-h .nm{font-family:var(--serif);font-size:15px}
+.proj2-h .stat{margin-left:auto;display:flex;gap:14px;font-size:10px;color:var(--ink-2);
+  font-variant-numeric:tabular-nums}
+.proj2-h .stat b{color:var(--ink);font-weight:500}
+.pbar{height:6px;background:var(--line);position:relative;margin:0 14px 10px}
+.pbar i{position:absolute;left:0;top:0;bottom:0;background:var(--accent)}
+.branch{display:flex;flex-wrap:wrap;gap:6px 10px;padding:8px 14px;
+  border-bottom:1px dashed var(--line);align-items:baseline;font-size:11px}
+.branch:last-child{border-bottom:none}
+.branch .no{font-family:ui-monospace,monospace;font-size:9px;color:var(--ink-2)}
+.branch .ttl{color:var(--ink);flex:1 1 240px;min-width:0}
+.branch .ttl .kind{font-size:9px;border:1px solid var(--line);padding:0 4px;color:var(--ink-2);
+  margin-right:6px}
+.branch .ttl .kind.task{color:var(--alert);border-color:var(--alert)}
+.branch .meta{font-size:10px;color:var(--ink-2);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.branch .pct2{font-size:10px;width:36px;text-align:right;font-variant-numeric:tabular-nums}
+.kids{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 0 26px}
+.kid2{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);
+  padding:2px 7px;font-size:10px;color:var(--ink-2)}
+.kid2 b{color:var(--ink);font-weight:500}
+.kid2 .dot{width:5px;height:5px;border-radius:50%;background:var(--line)}
+.kid2 .dot.r{background:var(--accent-soft);border:1px solid var(--accent)}
+.kid2 .dot.a{background:var(--accent)}
+.kid2 .pct{font-variant-numeric:tabular-nums}
+
+/* ---------------- 表 / 条形 / 风险 ---------------- */
+.tbl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:6px 8px;font-size:11px;text-align:left}
+.tbl th{font-size:9px;color:var(--ink-2);font-weight:400;letter-spacing:.5px}
+.tbl td.n{text-align:right;font-family:ui-monospace,monospace;font-size:11px}
+.tbl td.n.red{color:var(--alert)}
+.tbl tbody tr:hover{background:var(--accent-soft)}
+.bars{display:flex;flex-direction:column;gap:5px;margin-top:10px}
+.bar-row{display:grid;grid-template-columns:1fr 34px;gap:8px;align-items:center;font-size:10px;
+  color:var(--ink-2)}
+.bar-row .t{position:relative;height:14px;background:var(--paper)}
+.bar-row .t i{position:absolute;left:0;top:0;bottom:0;background:var(--accent-soft);
+  border-right:1px solid var(--accent)}
+.bar-row .t span{position:relative;padding-left:6px;font-size:10px;color:var(--ink);
+  line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.bar-row .n{text-align:right;font-family:ui-monospace,monospace}
+.risk-g{margin-bottom:12px}
+.risk-g .rh{font-size:9px;color:var(--ink-2);letter-spacing:.5px;margin-bottom:4px}
+.risk-g .ri{display:flex;gap:8px;align-items:baseline;font-size:11px;padding:3px 0;
+  border-bottom:1px dashed var(--line)}
+.risk-g .ri:last-child{border-bottom:none}
+.risk-g .ri .n{margin-left:auto;font-family:ui-monospace,monospace;color:var(--alert)}
+.risk-empty{font-size:10px;color:var(--ink-2);opacity:.7}
+
+.ent-foot{display:flex;gap:16px;align-items:center;border-top:1px solid var(--line);margin-top:36px;
+  padding-top:12px;font-size:10px;color:var(--ink-2);flex-wrap:wrap}
+.ent-foot a{margin-left:auto;color:var(--accent);text-decoration:none}
+.ent-foot a:hover{text-decoration:underline}
+.ent-foot code{font-family:ui-monospace,monospace}
+
+@media(max-width:1080px){
+  .ent-top{flex-wrap:wrap;row-gap:10px}
+  .ent-org{white-space:nowrap}
+  .ent-acts{order:3}
+  .kpi-grid{grid-template-columns:repeat(4,1fr)}
+  .ents-grid{grid-template-columns:repeat(2,1fr)}
+  .card.span-2{grid-column:span 2}
+}
+@media(max-width:720px){
+  .ent-wrap{padding:0 14px 40px}
+  .ent-top{flex-wrap:wrap;gap:12px}
+  .ent-org{font-size:22px}
+  .kpi-grid{grid-template-columns:repeat(2,1fr)}
+  .ents-grid{grid-template-columns:1fr}
+  .card.span-2{grid-column:span 1}
+  .branch{grid-template-columns:16px 1fr;row-gap:4px}
+  .mx .score{display:none}
+}
+@media print{
+  .ent-acts,.ent-wins,.ent-foot a{display:none}
+  body.ent{background:#fff}
+  .card,.proj2,.kpi-grid{border-color:#bbb;break-inside:avoid}
+  .ent-wrap{max-width:none;padding:0}
+}
+
+/* ---------------- 折线图例 ---------------- */
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:9px;color:var(--ink-2)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend i{width:14px;height:2px;display:inline-block}
+.legend i.dash{height:0;border-top:1px dashed var(--ink-2);background:none}
+
+/* ---------------- 环形 ---------------- */
+.donut{display:flex;align-items:center;gap:14px;margin:2px 0 6px}
+.donut svg{width:112px;height:112px;flex-shrink:0}
+.donut-k{font-size:10px;color:var(--ink-2);line-height:1.9}
+.donut-k div{display:flex;align-items:center;gap:6px}
+.donut-k i{width:8px;height:8px;display:inline-block}
+.donut-k b{color:var(--ink);font-weight:500;font-variant-numeric:tabular-nums}
+.donut-k .note{margin-top:6px;font-size:9px;line-height:1.7;opacity:.8;display:block}
+
+/* 多维矩阵色阶：单一青绿，五档透明度，不用第二色 */
+.mx .cell.lv1{background:rgba(46,125,107,.10)}
+.mx .cell.lv2{background:rgba(46,125,107,.22)}
+.mx .cell.lv3{background:rgba(46,125,107,.38)}
+.mx .cell.lv4{background:rgba(46,125,107,.60);color:#fff}
+.mx .cell.lv5{background:rgba(46,125,107,.86);color:#fff}

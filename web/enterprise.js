@@ -1,0 +1,362 @@
+/* anlangen 企业数据台
+   一张页面上把同一批事实切五次：时间 / 人 / 项目 / 交付 / 内容。
+   所有图表是现搓的 SVG，不引外部库——内网私有部署里没有 CDN 可依赖。 */
+
+const LS = 'anlangen.admin';
+const URL_TOKEN = new URLSearchParams(location.search).get('token') || '';
+let TOKEN = URL_TOKEN || localStorage.getItem(LS) || '';
+let DAYS = 7, DATA = null, TIMER = null;
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
+  (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (n) => (n == null ? '—' : Number(n).toLocaleString('zh-CN'));
+const pct = (a, b) => (b > 0 ? Math.round(100 * a / b) : 0);
+
+async function get(path) {
+  const r = await fetch(path + (path.includes('?') ? '&' : '?') +
+    'token=' + encodeURIComponent(TOKEN));
+  if (r.status === 403) throw new Error('403');
+  return r.json();
+}
+
+/* ---------------- 图：多系列折线 ---------------- */
+function trendChart(series) {
+  const W = 720, H = 208, P = { l: 30, r: 8, t: 10, b: 22 };
+  const iw = W - P.l - P.r, ih = H - P.t - P.b;
+  const max = Math.max(1, ...series.map(s => Math.max(s.runs, s.dispatch, s.ack, s.active)));
+  const X = i => P.l + (series.length <= 1 ? iw / 2 : iw * i / (series.length - 1));
+  const Y = v => P.t + ih - ih * v / max;
+  const base = P.t + ih;
+
+  const grid = [0, .5, 1].map(f => {
+    const v = Math.round(max * f), y = Y(v);
+    return `<line x1="${P.l}" y1="${y}" x2="${W - P.r}" y2="${y}"
+      stroke="var(--line)" stroke-width=".6"/>
+      <text x="${P.l - 6}" y="${y + 3}" text-anchor="end" font-size="8"
+      fill="var(--ink-2)">${v}</text>`;
+  }).join('');
+
+  const step = Math.max(1, Math.ceil(series.length / 8));
+  const xlab = series.map((s, i) => (i % step === 0 || i === series.length - 1)
+    ? `<text x="${X(i)}" y="${H - 6}" text-anchor="middle" font-size="8"
+       fill="var(--ink-2)">${esc((s.d || '').slice(5))}</text>` : '').join('');
+
+  const line = (key, color, dash) => {
+    const d = series.map((s, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(s[key]).toFixed(1)}`).join(' ');
+    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.6"
+      ${dash ? 'stroke-dasharray="3 3"' : ''} stroke-linejoin="round"/>`;
+  };
+  const dots = (key, color) => series.map((s, i) =>
+    `<circle cx="${X(i).toFixed(1)}" cy="${Y(s[key]).toFixed(1)}" r="2" fill="${color}">
+      <title>${esc(s.d)} · ${key === 'runs' ? '采集' : key === 'dispatch' ? '下达'
+        : key === 'ack' ? '确认' : '在线'} ${s[key]}</title></circle>`).join('');
+
+  const areaD = series.map((s, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(s.runs).toFixed(1)}`).join(' ')
+    + ` L${X(series.length - 1).toFixed(1)},${base} L${X(0).toFixed(1)},${base} Z`;
+
+  return `<svg viewBox="0 0 ${W} ${H}" role="img">
+    ${grid}
+    <path d="${areaD}" fill="var(--accent-soft)" opacity=".55"/>
+    ${line('runs', 'var(--accent)')}
+    ${line('dispatch', 'var(--ink)')}
+    ${line('ack', 'var(--alert)')}
+    ${line('active', 'var(--ink-2)', true)}
+    ${dots('runs', 'var(--accent)')}${dots('ack', 'var(--alert)')}
+    ${xlab}
+    <line x1="${P.l}" y1="${base}" x2="${W - P.r}" y2="${base}" stroke="var(--ink)" stroke-width=".8"/>
+  </svg>
+  <div class="legend">
+    <span><i style="background:var(--accent)"></i>采集轮次</span>
+    <span><i style="background:var(--ink)"></i>下达</span>
+    <span><i style="background:var(--alert)"></i>确认</span>
+    <span><i class="dash" style="background:var(--ink-2)"></i>在线人数</span>
+  </div>`;
+}
+
+/* ---------------- 图：交付漏斗 ---------------- */
+function funnelChart(f) {
+  const rows = [
+    { k: '下达', v: f.dispatched, base: f.dispatched, unit: '条' },
+    { k: '应读人次', v: f.expected, base: f.expected, unit: '人次' },
+    { k: '已读', v: f.read, base: f.expected, unit: '人次' },
+    { k: '确认', v: f.ack, base: f.expected, unit: '人次' },
+    { k: '交付', v: f.delivered, base: f.dispatched, unit: '条' },
+  ];
+  const max = Math.max(1, ...rows.map(r => r.v));
+  const W = 300, RH = 30, H = rows.length * RH + 6;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img">
+    ${rows.map((r, i) => {
+      const w = Math.max(2, (W - 76) * r.v / max);
+      const strong = i === 0 || i === 4;
+      return `<g>
+        <text x="0" y="${i * RH + 14}" font-size="9" fill="var(--ink-2)">${r.k}</text>
+        <rect x="52" y="${i * RH + 5}" width="${W - 76}" height="13" fill="var(--paper)"/>
+        <rect x="52" y="${i * RH + 5}" width="${w}" height="13"
+          fill="${strong ? 'var(--accent)' : 'var(--accent-soft)'}"
+          stroke="var(--accent)" stroke-width=".6"/>
+        <text x="${W - 20}" y="${i * RH + 15}" font-size="9" text-anchor="end"
+          fill="var(--ink)">${num(r.v)}</text>
+        <text x="${52}" y="${i * RH + 27}" font-size="7.5" fill="var(--ink-2)">
+          ${r.base > 0 ? pct(r.v, r.base) + '% of ' + num(r.base) : ''}</text>
+      </g>`;
+    }).join('')}
+  </svg>`;
+}
+
+/* ---------------- 图：信源环形 ---------------- */
+function donut(shared, personal) {
+  const total = shared + personal;
+  const R = 46, C = 2 * Math.PI * R;
+  const s1 = total ? C * personal / total : 0;
+  return `<div class="donut">
+    <svg viewBox="0 0 120 120" role="img">
+      <circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--accent-soft)" stroke-width="14"/>
+      <circle cx="60" cy="60" r="${R}" fill="none" stroke="var(--accent)" stroke-width="14"
+        stroke-dasharray="${s1.toFixed(1)} ${(C - s1).toFixed(1)}"
+        transform="rotate(-90 60 60)"/>
+      <text x="60" y="57" text-anchor="middle" font-size="19" fill="var(--ink)"
+        font-family="Georgia,serif">${num(total)}</text>
+      <text x="60" y="71" text-anchor="middle" font-size="7.5" fill="var(--ink-2)">个信源</text>
+    </svg>
+    <div class="donut-k">
+      <div><i style="background:var(--accent)"></i>组内共享 <b>${num(shared)}</b></div>
+      <div><i style="background:var(--accent-soft)"></i>个人圈定 <b>${num(personal)}</b></div>
+      <div class="note">共享池：一人圈定、全组可采，改不了彼此的信源</div>
+    </div>
+  </div>`;
+}
+
+/* ---------------- 条形列表 ---------------- */
+function bars(items, keyLabel) {
+  if (!items.length) return '<p class="risk-empty">暂无数据</p>';
+  const max = Math.max(1, ...items.map(x => x.n));
+  return items.map(x => `<div class="bar-row">
+    <div class="t"><i style="width:${Math.round(100 * x.n / max)}%"></i>
+      <span>${esc(x[keyLabel])}</span></div>
+    <div class="n">${num(x.n)}</div></div>`).join('');
+}
+
+/* ---------------- 渲染 ---------------- */
+function render(d) {
+  DATA = d;
+  const k = d.kpi, s = d.series, w = d.window;
+  $('#orgName').textContent = d.org || '企业数据台';
+  $('#sub').textContent = `窗口 ${w.start} → ${w.end}（${w.days} 天）· `
+    + `${k.people} 人在册 · ${k.projects} 个项目 · 生成于 ${(d.generated_at || '').replace('T', ' ')}`;
+  $('#genAt').textContent = '数据时间 ' + (d.generated_at || '').replace('T', ' ');
+
+  const cells = [
+    ['在册人数', num(k.people), k.active + ' 人本期有动作', ''],
+    ['采集轮次', num(k.runs), '窗口内启动的正式采集', ''],
+    ['情报条数', num(k.intel), '每人最近一轮提炼之和', ''],
+    ['交付条数', num(k.delivers), '组内交付的提炼', ''],
+    ['确认率', num(k.ack_rate) + '<small>%</small>', '已确认 / 应确认人次', ''],
+    ['未读下达', num(k.unread), k.unread ? '有人没打开' : '无人积压', k.unread ? 'warn' : ''],
+    ['逾期任务', num(k.overdue), k.overdue ? '过了截止仍未完成' : '无逾期', k.overdue ? 'warn' : ''],
+    ['信源总数', num(k.sources), '共享 ' + num(d.content.shared) + ' / 个人 ' + num(d.content.personal), ''],
+  ];
+  $('#kpi').innerHTML = cells.map(([label, v, note, cls]) =>
+    '<div><div class="k">' + label + '</div>' +
+    '<div class="v ' + cls + '">' + v + '</div>' +
+    '<div class="d">' + esc(note) + '</div></div>').join('');
+
+  // 趋势 + 多一行动作合计
+  $('#chartTrend').innerHTML = trendChart(s);
+
+  // 漏斗
+  $('#chartFunnel').innerHTML = funnelChart(d.funnel);
+
+  // 信源
+  $('#chartSources').innerHTML = donut(d.content.shared, d.content.personal);
+  $('#catBars').innerHTML = bars(d.content.categories, 'name');
+
+  // 人员多维
+  const dims = d.dims;
+  const lv = (v) => (v >= 80 ? 'lv5' : v >= 60 ? 'lv4' : v >= 40 ? 'lv3' : v >= 20 ? 'lv2' : v > 0 ? 'lv1' : 'lv0');
+  $('#matrix').innerHTML = `<table class="mx"><thead><tr>
+      <th>成员</th><th>项目 / 身份</th>
+      ${dims.map(x => `<th class="sc">${esc(x.label)}</th>`).join('')}
+      <th class="score">综合</th><th class="sc">未读</th>
+    </tr></thead><tbody>${(d.people.length ? d.people : []).map(p => `<tr>
+      <td class="who"><b>${esc(p.shown)}</b><span class="mono">${esc((p.person || '').slice(0, 6))}</span></td>
+      <td>${esc(p.project || '—')} · ${p.role === 'lead' ? '组长' : '组员'}</td>
+      ${dims.map(x => `<td class="sc"><span class="cell ${lv(p.score[x.key])}"
+        title="${esc(x.label)} ${p.score[x.key]}">${p.score[x.key]}</span></td>`).join('')}
+      <td class="score"><div class="bar"><i style="width:${p.overall}%"></i></div>
+        <span class="n">${p.overall} / 100</span></td>
+      <td class="sc" style="${p.unread ? 'color:var(--alert)' : ''}">${p.unread || 0}</td>
+    </tr>`).join('') || `<tr><td colspan="${dims.length + 4}" class="risk-empty">
+      还没有成员。在用户端建组或下发后，这里会有人。</td></tr>`}</tbody></table>`;
+
+  // 项目
+  $('#projects').innerHTML = (d.projects || []).length ? d.projects.map(pj => `
+    <div class="proj2">
+      <div class="proj2-h">
+        <span class="nm">${esc(pj.project || pj.name)}</span>
+        <span class="pill">${(pj.members || []).length} 人</span>
+        ${pj.share_pool ? '<span class="pill ok">共享信源池</span>' : ''}
+        <span class="stat">
+          <span>完成度 <b>${pj.progress || 0}%</b></span>
+          <span>确认率 <b>${pj.ack_rate || 0}%</b></span>
+          <span>下达 <b>${(pj.tasks || []).filter(t => t.kind !== 'digest').length}</b> 条</span>
+        </span>
+      </div>
+      <div class="pbar"><i style="width:${pj.progress || 0}%"></i></div>
+      ${(pj.tasks || []).map((t, i) => `
+        <div class="branch">
+          <span class="no">${String(i + 1).padStart(2, '0')}</span>
+          <span class="ttl"><span class="kind ${t.kind === 'task' ? 'task' : ''}">
+            ${t.kind === 'task' ? '任务' : t.kind === 'doc' ? '文档' : '交付'}</span>${esc(t.title || '（未命名）')}
+            ${t.due ? `<span class="mono" style="font-size:9px;color:var(--ink-2)"> 截止 ${esc(t.due)}</span>` : ''}</span>
+          <span class="meta">${t.kind === 'digest'
+            ? '交付 · 已读 ' + t.read + '/' + t.total
+            : '读 ' + t.read + '/' + t.total + ' · 确认 ' + t.ack + '/' + t.total}</span>
+          <span class="pct2">${t.progress}%</span>
+          <div class="kids">${(t.members || []).length ? t.members.map(m =>
+            `<span class="kid2"><span class="dot ${m.ack ? 'a' : m.read ? 'r' : ''}"></span>
+             <b>${esc(m.shown)}</b>
+             <span>${m.ack ? '已确认' : m.read ? '已读' : '未读'}</span>
+             <span class="pct">${m.progress || 0}%</span></span>`).join('')
+            : '<span class="kid2"><span class="dot"></span>还没有组员点开</span>'}</div>
+        </div>`).join('')}
+    </div>`).join('') : '<p class="risk-empty">还没有项目。在用户端点「生成链接并下发」后，这里会长出项目树。</p>';
+
+  // 成员明细
+  const rows = d.people || [];
+  $('#people').innerHTML = rows.length ? `<table class="tbl"><thead><tr>
+      <th>成员</th><th>项目</th><th style="text-align:right">采集</th>
+      <th style="text-align:right">信源</th><th style="text-align:right">情报</th>
+      <th style="text-align:right">确认</th><th style="text-align:right">未读</th>
+      <th style="text-align:right">进度</th><th style="text-align:right">最近在线</th>
+    </tr></thead><tbody>${rows.map(p => `<tr>
+      <td><b>${esc(p.shown)}</b></td><td>${esc(p.project || '—')}</td>
+      <td class="n">${p.runs || 0}</td><td class="n">${p.sources || 0}</td>
+      <td class="n">${p.intel || 0}</td><td class="n">${p.acks || 0}</td>
+      <td class="n${p.unread ? ' red' : ''}">${p.unread || 0}</td>
+      <td class="n">${p.progress || 0}%</td>
+      <td class="n">${esc((p.last_seen || '').replace('T', ' ').slice(5, 16) || '—')}</td>
+    </tr>`).join('')}</tbody></table>` : '<p class="risk-empty">暂无成员。</p>';
+
+  // 风险
+  const r = d.risk;
+  const grp = (title, items, fmt, empty) => `<div class="risk-g">
+    <div class="rh">${title}</div>
+    ${items.length ? items.map(fmt).join('') : `<div class="risk-empty">${empty}</div>`}</div>`;
+  $('#risk').innerHTML =
+    grp('逾期未完成', r.overdue ? [{ n: r.overdue }] : [],
+      (x) => `<div class="ri"><span>过了截止日期仍挂在项目上</span><span class="n">${x.n} 条</span></div>`,
+      '没有逾期') +
+    grp('零产出成员', r.silent,
+      (x) => `<div class="ri"><span>${esc(x.shown)}</span><span class="n">0</span></div>`,
+      '每个人都有产出') +
+    grp('未读积压', r.unread,
+      (x) => `<div class="ri"><span>${esc(x.shown)}</span><span class="n">${x.n}</span></div>`,
+      '无积压') +
+    grp('卡住的项目', r.stalled,
+      (x) => `<div class="ri"><span>${esc(x.project)}</span><span class="n">${x.progress}%</span></div>`,
+      '没有卡住的项目');
+
+  // 情报来源
+  $('#hosts').innerHTML = bars(d.content.hosts, 'host');
+
+  $('#wins').innerHTML = [1, 3, 7, 14, 30].map(n =>
+    `<button data-d="${n}" class="${n === DAYS ? 'on' : ''}">${n} 天</button>`).join('');
+}
+
+/* ---------------- 载入 ---------------- */
+async function refresh(showGate) {
+  try {
+    const d = await get('/api/enterprise/overview?days=' + DAYS);
+    $('#gate').hidden = true; $('#main').hidden = false;
+    render(d);
+  } catch (e) {
+    if (String(e.message) === '403') {
+      localStorage.removeItem(LS);
+      if (showGate !== false) { $('#gate').hidden = false; $('#main').hidden = true; }
+      $('#gateErr').textContent = TOKEN ? '令牌不对或已更换' : '';
+    } else {
+      $('#sub').textContent = '载入失败：' + e.message;
+    }
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('#wins button');
+  if (!b) return;
+  DAYS = +b.dataset.d || 7;
+  refresh(false);
+});
+
+$('#btnEnter').addEventListener('click', async () => {
+  TOKEN = ($('#token').value || '').trim();
+  if (!TOKEN) return;
+  $('#gateErr').textContent = '';
+  try {
+    const d = await get('/api/enterprise/overview?days=' + DAYS);
+    localStorage.setItem(LS, TOKEN);
+    $('#gate').hidden = true; $('#main').hidden = false;
+    render(d);
+    if (TIMER) clearInterval(TIMER);
+    TIMER = setInterval(() => refresh(false), 60000);
+  } catch (e) {
+    $('#gateErr').textContent = '令牌不对';
+  }
+});
+$('#token').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btnEnter').click(); });
+
+$('#btnOut').addEventListener('click', () => {
+  localStorage.removeItem(LS); TOKEN = '';
+  $('#main').hidden = true; $('#gate').hidden = false;
+});
+
+/* 组织名：点一下就能改，改完存服务端（客户现场往往是「某某科技」而不是模板名） */
+$('#orgName').setAttribute('contenteditable', 'true');
+$('#orgName').addEventListener('blur', async () => {
+  const name = ($('#orgName').textContent || '').trim().slice(0, 40);
+  await fetch('/api/enterprise/org?token=' + encodeURIComponent(TOKEN), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  }).catch(() => {});
+  if (DATA) DATA.org = name || '企业数据台';
+});
+
+/* ---------------- 导出 ---------------- */
+function download(name, text, mime) {
+  const blob = new Blob(['\ufeff' + text], { type: mime + ';charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function stamp() {
+  const d = new Date(), p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+$('#btnCsv').addEventListener('click', () => {
+  if (!DATA) return;
+  const dims = DATA.dims;
+  const head = ['成员', '项目', '身份', '采集轮次', '新增信源', '情报条数', '确认', '未读',
+    '进度%', '出勤天', ...dims.map(x => x.label + '分'), '综合分'];
+  const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [head.map(q).join(',')].concat((DATA.people || []).map(p => [
+    p.shown, p.project, p.role === 'lead' ? '组长' : '组员', p.runs, p.sources, p.intel,
+    p.acks, p.unread, p.progress, p.active_days,
+    ...dims.map(x => p.score[x.key]), p.overall].map(q).join(',')));
+  download(`企业数据台-成员-${DAYS}天-${stamp()}.csv`, lines.join('\r\n'), 'text/csv');
+});
+
+$('#btnJson').addEventListener('click', () => {
+  if (!DATA) return;
+  download(`企业数据台-${DAYS}天-${stamp()}.json`, JSON.stringify(DATA, null, 2), 'application/json');
+});
+$('#btnPrint').addEventListener('click', () => window.print());
+
+/* ---------------- 启动 ---------------- */
+(async function boot() {
+  if (!TOKEN) { $('#gate').hidden = false; return; }
+  await refresh(true);
+  if (!$('#main').hidden) TIMER = setInterval(() => refresh(false), 60000);
+})();

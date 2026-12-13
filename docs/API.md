@@ -57,6 +57,8 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/usage` | 匿名使用概况 |
 | GET | `/admin` | 站主看板（令牌门禁） |
 | POST | `/api/identity` | 领签名身份卡 `{vid?, fp}`；同指纹跨设备号归并为同一个 `person` |
+| GET | `/api/enterprise/overview?days=1\|3\|7\|14\|30&token=` | 企业数据台多维度汇总（time/people/projects/funnel/content/risk） |
+| POST | `/api/enterprise/org?token=` | 改组织名 `{name}` → `kv=org_name` |
 | GET | `/api/admin/overview?token=` | 实测指标 + 身份连续性 + 效率估算 |
 | GET | `/api/admin/export?token=&fmt=json\|md\|csv\|html` | 完整导出（html 为单文件离线报告） |
 | POST | `/api/admin/assumptions?token=` | 修改效率估算口径 |
@@ -97,7 +99,11 @@ BYOK 头：`X-LLM-Key` / `X-LLM-Provider` / `X-LLM-Model`，服务端不落盘�
   同名项目永远落在同一个 `gid` 上，跟进都在一条链里
 - 共享信源池只在 `groups.share_pool=1` 时生效：`get_sources(owner, include_shared=True)` 会并入
   「我所在组的组长」圈定的站，重叠的按 URL 去重；`/api/sources` 会给这些条目打 `shared: true`
-- `/api/console/overview` 与 `/admin` 共用一把令牌（`ANLANGEN_ADMIN_TOKEN`）；
+- `/api/console/overview`、`/api/enterprise/overview` 与 `/admin` 共用一把令牌
+  （`ANLANGEN_ADMIN_TOKEN`）；企业版接口无令牌一律 403，不给游客看半张表
+- `/api/enterprise/overview` 的五张视图同源：`kpi.runs` = `series[].runs` 之和，
+  `funnel.ack` = `people[].acks` 之和，`funnel.dispatched` = 项目树下非 digest 条数。
+  `tests/test_enterprise.py` 会校验这三条，改口径时先改测试；
   也接受 `?token=` 一次性链接，进页面后写进本机 localStorage
 
 启动：`python server.py`，默认 `http://127.0.0.1:8766`。

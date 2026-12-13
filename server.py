@@ -345,6 +345,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/console.js":
             self._static("console.js", "application/javascript; charset=utf-8")
             return
+        if path in ("/enterprise", "/enterprise.html"):
+            self._static("enterprise.html", "text/html; charset=utf-8")
+            return
+        if path == "/enterprise.js":
+            self._static("enterprise.js", "application/javascript; charset=utf-8")
+            return
+        if path == "/enterprise.css":
+            self._static("enterprise.css", "text/css; charset=utf-8")
+            return
+        if path == "/api/enterprise/overview":
+            # 企业版数据台是付费面，一律要令牌；不给游客看半张表
+            if not _admin_ok(self, qs):
+                self._json({"error": "需要企业令牌。见 data/admin_token.txt"}, 403)
+                return
+            days = int((qs.get("days") or ["7"])[0])
+            self._json(store.enterprise_overview(max(1, min(90, days))))
+            return
         if path == "/api/console/overview":
             if not _admin_ok(self, qs):
                 self._json({"error": "需要管理者令牌。见启动日志或 data/admin_token.txt"}, 403)
@@ -857,6 +874,14 @@ class Handler(BaseHTTPRequestHandler):
             store.log_event(_visitor(self), "plan_ocr",
                             f"{got['source']}|b{len(got['blocks'])}|t{len(got['todos'])}")
             self._json(got)
+            return
+        if path == "/api/enterprise/org":
+            if not _admin_ok(self, parse_qs(urlparse(self.path).query)):
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            name = (body.get("name") or "").strip()[:40]
+            store.put_kv("org_name", name)
+            self._json({"ok": True, "org": name or "企业数据台"})
             return
         if path == "/api/admin/assumptions":
             if not _admin_ok(self, parse_qs(urlparse(self.path).query)):
