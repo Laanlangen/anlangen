@@ -15,9 +15,10 @@ async function api(path, opts = {}) {
   const headers = {'Content-Type':'application/json', 'X-Anlangen-Visitor': visitorId()};
   // BYOK：模型调用带上浏览器本地保存的 Key（服务端不存，只有你自己付费）
   const bk = myKey();
-  if (bk && path === '/api/expand') {
+  if (bk && (path === '/api/expand' || path === '/api/vision/parse')) {
     headers['X-LLM-Key'] = bk.key;
     headers['X-LLM-Provider'] = bk.provider || 'deepseek';
+    if (bk.model) headers['X-LLM-Model'] = bk.model;
   }
   const r = await fetch(path, {
     method: opts.method || 'GET',
@@ -306,6 +307,179 @@ $('#btnAddTodo').addEventListener('click', async () => {
   $('#todoText').value = '';
   await loadPlan();
 });
+
+/* ---------------- 截图识别 → 日程 / 待办 ----------------
+   两条路都不花站主的钱：
+   ① 配了自己的视觉模型 Key → 图直接交给你的模型（qwen-vl / glm-4v / gpt-4o-mini）；
+   ② 没配 → 浏览器本地 Tesseract.js OCR，图不出本机，再回服务端走规则解析。 */
+const OCR = { data: null, last: null };
+
+function setOcrImage(file) {
+  if (!file || !/^image\//.test(file.type)) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    OCR.data = fr.result;
+    OCR.last = null;
+    const p = $('#ocrPreview');
+    if (p) { p.src = fr.result; p.hidden = false; }
+    $('#ocrStatus').textContent = '已选图，点「识别」';
+    $('#ocrResult').innerHTML = '';
+  };
+  fr.readAsDataURL(file);
+}
+function ocrCompress(dataUrl, max = 1400) {
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => {
+      const s = Math.min(1, max / Math.max(im.width, im.height));
+      if (s >= 1) return res(dataUrl);
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      res(c.toDataURL('image/jpeg', 0.85));
+    };
+    im.onerror = () => res(dataUrl);
+    im.src = dataUrl;
+  });
+}
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    s.onload = () => res(window.Tesseract);
+    s.onerror = () => rej(new Error('CDN 加载失败'));
+    document.head.appendChild(s);
+  });
+}
+async function localOcr(dataUrl) {
+  const T = await loadTesseract();
+  $('#ocrStatus').textContent = '本机 OCR 启动中（首次会下载中文包，约 15MB）…';
+  const { data } = await T.recognize(dataUrl, 'chi_sim+eng', {
+    logger: m => {
+      if (m.status === 'recognizing text')
+        $('#ocrStatus').textContent = '本机 OCR ' + Math.round((m.progress || 0) * 100) + '%';
+    },
+  });
+  return ((data && data.text) || '').trim();
+}
+async function ocrRun() {
+  const hint = ($('#ocrMode') && $('#ocrMode').value === 'todo') ? 'todo' : '';
+  const pasted = ($('#ocrText').value || '').trim();
+  if (!OCR.data && !pasted) { $('#ocrStatus').textContent = '先选一张图，或把文字粘到输入框'; return; }
+  let out = null;
+  if (OCR.data) {
+    $('#ocrStatus').textContent = '识别中…';
+    const img = await ocrCompress(OCR.data);
+    out = await api('/api/vision/parse', {method:'POST', body:{image:img, hint}});
+    if (out && out.need_ocr) {
+      try {
+        const t = await localOcr(img);
+        if (!t) out = {error:'本机 OCR 没认出文字，换张清晰点的图，或把文字粘进来'};
+        else {
+          out = await api('/api/vision/parse', {method:'POST', body:{text:t, hint}});
+          out.raw = t;
+        }
+      } catch (e) {
+        out = {error:'本机 OCR 没能加载（网络或 CDN 被墙）。可以：①在「采集」页填一个视觉模型 Key（通义 qwen-vl 有免费额度）②把文字粘到下面输入框'};
+      }
+    }
+  } else {
+    out = await api('/api/vision/parse', {method:'POST', body:{text:pasted, hint}});
+  }
+  renderOcr(out || {});
+}
+function renderOcr(d) {
+  if (!d || d.error) { $('#ocrStatus').textContent = (d && d.error) || '识别失败'; return; }
+  const W = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  const blocks = d.blocks || [], todos = d.todos || [];
+  $('#ocrStatus').textContent = '';
+  if (!blocks.length && !todos.length) {
+    $('#ocrResult').innerHTML = '<p class="note" style="margin-top:10px">没认出可导入的条目。截图里要有「周几 + 时间」或一行一件事。</p>';
+    return;
+  }
+  OCR.last = d;
+  const src = d.source === 'llm' ? ('视觉模型 ' + esc(d.model || '')) : '本机 OCR + 规则解析';
+  let html = '<p class="note" style="margin-top:10px">来源：' + src + ' · 认出 '
+    + blocks.length + ' 个时间段、' + todos.length + ' 条待办，勾选后导入</p><div class="ocr-list">';
+  blocks.forEach((b, i) => {
+    html += '<label class="ocr-item"><input type="checkbox" class="ocrB" data-i="' + i + '" checked>'
+      + '<span class="ocr-tag">' + W[b.weekday - 1] + ' '
+      + String(b.start_hour).padStart(2, '0') + ':00–' + String(b.end_hour).padStart(2, '0') + ':00</span> '
+      + esc(b.label) + '</label>';
+  });
+  todos.forEach((t, i) => {
+    html += '<label class="ocr-item"><input type="checkbox" class="ocrT" data-i="' + i + '" checked>'
+      + '<span class="ocr-tag">' + esc(t.date) + '</span> ' + esc(t.text) + '</label>';
+  });
+  html += '</div><div class="actions"><button class="primary" id="btnOcrImport">导入选中</button>'
+    + (d.raw ? '<span class="note">原文：' + esc(d.raw.slice(0, 90)) + '…</span>' : '') + '</div>';
+  $('#ocrResult').innerHTML = html;
+  $('#btnOcrImport').addEventListener('click', importOcr);
+}
+async function importOcr() {
+  const d = OCR.last || {blocks: [], todos: []};
+  let n = 0;
+  for (const c of $$('.ocrB').filter(x => x.checked)) {
+    const b = d.blocks[+c.dataset.i];
+    await api('/api/calendar', {method:'POST', body:{op:'add_block', weekday:b.weekday,
+      start_hour:b.start_hour, end_hour:b.end_hour, label:b.label}});
+    n++;
+  }
+  for (const c of $$('.ocrT').filter(x => x.checked)) {
+    const t = d.todos[+c.dataset.i];
+    await api('/api/calendar', {method:'POST', body:{op:'add_todo', text:t.text, date:t.date}});
+    n++;
+  }
+  $('#ocrStatus').textContent = '已导入 ' + n + ' 条';
+  $('#ocrResult').innerHTML = '';
+  await loadPlan();
+}
+(function initOcr() {
+  const drop = $('#ocrDrop');
+  if (!drop) return;
+  drop.addEventListener('click', () => $('#ocrFile').click());
+  $('#ocrFile').addEventListener('change', e => setOcrImage(e.target.files[0]));
+  ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => {
+    e.preventDefault(); drop.classList.add('hot');
+  }));
+  ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => {
+    e.preventDefault(); drop.classList.remove('hot');
+  }));
+  drop.addEventListener('drop', e => setOcrImage((e.dataTransfer.files || [])[0]));
+  $('#btnOcr').addEventListener('click', ocrRun);
+  $('#btnOcrClear').addEventListener('click', () => {
+    OCR.data = null; OCR.last = null;
+    $('#ocrPreview').hidden = true; $('#ocrPreview').src = '';
+    $('#ocrResult').innerHTML = ''; $('#ocrStatus').textContent = '';
+    $('#ocrFile').value = ''; $('#ocrText').value = '';
+  });
+  $('#btnOcrPaste').addEventListener('click', async () => {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const it of items) {
+        const t = it.types.find(x => x.startsWith('image/'));
+        if (t) { setOcrImage(new File([await it.getType(t)], 'paste.png', {type:t})); return; }
+      }
+      $('#ocrStatus').textContent = '剪贴板里没有图片，按 Ctrl+V 直接粘贴也可以';
+    } catch (e) {
+      $('#ocrStatus').textContent = '浏览器不允许读剪贴板，按 Ctrl+V 直接粘贴即可';
+    }
+  });
+  document.addEventListener('paste', e => {
+    if (!$('#panel-plan') || !$('#panel-plan').classList.contains('active')) return;
+    const it = Array.from(e.clipboardData?.items || []).find(x => x.type.startsWith('image/'));
+    if (it) { e.preventDefault(); setOcrImage(it.getAsFile()); }
+  });
+  const bo = $('#btnReportOcr');
+  if (bo) bo.addEventListener('click', async () => {
+    await showTab('plan');
+    if ($('#ocrMode')) $('#ocrMode').value = 'todo';
+    $('#ocrDrop').scrollIntoView({behavior:'smooth', block:'center'});
+    $('#ocrStatus').textContent = '选一张汇报截图，识别目标已设为「只抽待办」';
+  });
+})();
+
 
 function render(r) {
   let h = '';

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
 import threading
 from datetime import datetime
@@ -23,7 +24,7 @@ from anlangen.engine import Engine
 from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
-from anlangen import llm
+from anlangen import llm, vision, impact
 
 # 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
 PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8766))
@@ -152,6 +153,49 @@ def _visitor(req) -> str:
     return v[:32] if v else "anon"
 
 
+# ---- 站主看板的门禁 ------------------------------------------------------
+# 别人的手机能打开工作台，但看板里是「谁在用、用了多少」——不能裸奔。
+# 令牌来源：环境变量 ANLANGEN_ADMIN_TOKEN；没设就在 data/admin_token.txt 里生成一个，
+# 打印到启动日志。看板页输入一次即可（存本机浏览器）。
+_admin_token_cache = {}
+
+
+def admin_token() -> str:
+    if _admin_token_cache.get("t"):
+        return _admin_token_cache["t"]
+    t = (os.environ.get("ANLANGEN_ADMIN_TOKEN") or "").strip()
+    if not t:
+        p = os.path.join(ROOT, "data", "admin_token.txt")
+        try:
+            if os.path.exists(p):
+                t = open(p, encoding="utf-8").read().strip()
+            if not t:
+                t = secrets.token_urlsafe(9)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(t)
+        except Exception:
+            t = secrets.token_urlsafe(9)
+    _admin_token_cache["t"] = t
+    return t
+
+
+def _admin_ok(req, qs) -> bool:
+    given = (qs.get("token") or [""])[0] or (req.headers.get("X-Anlangen-Admin") or "")
+    return bool(given) and secrets.compare_digest(given.strip(), admin_token())
+
+
+def _latest_intel() -> int:
+    p = os.path.join(ROOT, "data", "latest_result.json")
+    if not os.path.exists(p):
+        return 0
+    try:
+        with open(p, encoding="utf-8") as f:
+            return len((json.load(f) or {}).get("intel") or [])
+    except Exception:
+        return 0
+
+
 def _log_hit(req, path: str):
     try:
         store.touch_visit(_visitor(req), req.headers.get("User-Agent") or "", path)
@@ -209,14 +253,22 @@ def _load_site_library() -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, code: int, body: str, ctype: str = "application/json; charset=utf-8"):
-        data = body.encode("utf-8")
+    def _send(self, code: int, body, ctype: str = "application/json; charset=utf-8",
+              extra: dict | None = None):
+        data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Anlangen-Visitor, "
+                                                         "X-Anlangen-Admin, X-LLM-Key, X-LLM-Provider, X-LLM-Model")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
+
+    def _download(self, filename: str, body: str, ctype: str):
+        self._send(200, body, ctype, {"Content-Disposition": f'attachment; filename="{filename}"'})
 
     def _json(self, obj, code: int = 200):
         self._send(code, json.dumps(obj, ensure_ascii=False))
@@ -247,6 +299,46 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/app.js":
             self._static("app.js", "application/javascript; charset=utf-8")
+            return
+        if path in ("/admin", "/admin.html"):
+            self._static("admin.html", "text/html; charset=utf-8")
+            return
+        if path == "/admin.js":
+            self._static("admin.js", "application/javascript; charset=utf-8")
+            return
+        if path == "/api/vision/providers":
+            # 能「看图」的服务商：前端据此决定先试模型还是直接本地 OCR
+            self._json({"providers": [{"id": k, "model": v, "label": vision.VISION_LABELS.get(k, k)}
+                                      for k, v in vision.VISION_MODELS.items()]})
+            return
+        if path == "/api/admin/overview":
+            if not _admin_ok(self, qs):
+                self._json({"error": "需要站主令牌。见启动日志或 data/admin_token.txt"}, 403)
+                return
+            st = store.stats(30)
+            ov = impact.overview(st, store.get_kv("assumptions"), _latest_intel())
+            self._json(ov)
+            return
+        if path == "/api/admin/export":
+            if not _admin_ok(self, qs):
+                self._json({"error": "需要站主令牌"}, 403)
+                return
+            fmt = ((qs.get("fmt") or ["json"])[0] or "json").lower()
+            st = store.stats(30)
+            ov = impact.overview(st, store.get_kv("assumptions"), _latest_intel())
+            stamp = datetime.now().strftime("%Y%m%d")
+            if fmt == "md":
+                self._download(f"impact-{stamp}.md", impact.markdown(ov),
+                               "text/markdown; charset=utf-8")
+            elif fmt == "csv":
+                rows = ["kind,count"] + [f"{r['kind']},{r['n']}" for r in st["events"]]
+                self._download(f"events-{stamp}.csv", "\n".join(rows),
+                               "text/csv; charset=utf-8")
+            else:
+                data = impact.bundle(st, ov, store.tables())
+                self._download(f"impact-{stamp}.json",
+                               json.dumps(data, ensure_ascii=False, indent=2),
+                               "application/json; charset=utf-8")
             return
         if path == "/api/sources":
             self._json({"sources": [s.to_dict() for s in store.get_sources()]})
@@ -450,6 +542,7 @@ class Handler(BaseHTTPRequestHandler):
                 bid = store.put_block(int(body.get("weekday", 1)), int(body.get("start_hour", 9)),
                                       int(body.get("end_hour", 11)), (body.get("label") or "")
                                       .strip()[:40])
+                store.log_event(_visitor(self), "add_block", body.get("label") or "")
                 self._json({"ok": True, "id": bid, "blocks": store.get_blocks()})
             elif op == "del_block":
                 self._json({"ok": store.del_block(int(body.get("id", 0))),
@@ -461,6 +554,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 date = (body.get("date") or datetime.now().date().isoformat()).strip()
                 tid = store.put_todo(date, txt[:200])
+                store.log_event(_visitor(self), "add_todo", txt[:60])
                 self._json({"ok": True, "id": tid, "todos": store.get_todos()})
             elif op == "toggle_todo":
                 self._json({"ok": store.toggle_todo(int(body.get("id", 0)),
@@ -517,6 +611,56 @@ class Handler(BaseHTTPRequestHandler):
                     note = "未配置模型密钥，已用规则词表降级"
                 self._json({"keywords": fallback, "source": "rule", "note": note})
             return
+        if path == "/api/vision/parse":
+            # 截图 → 日程/待办。两条路：BYOK 视觉模型（花调用者自己的钱），
+            # 或者前端本地 OCR 出文字后回传 text 走规则解析（零成本、图不出本机）。
+            hint = (body.get("hint") or "").strip()[:20]
+            img = body.get("image") or ""
+            text = body.get("text") or ""
+            byok = {"key": (self.headers.get("X-LLM-Key") or "").strip(),
+                    "provider": (self.headers.get("X-LLM-Provider") or "").strip(),
+                    "model": (self.headers.get("X-LLM-Model") or "").strip()}
+            if img:
+                if not img.startswith("data:image/"):
+                    self._json({"error": "image 需为 data:image/... 的 base64"}, 400)
+                    return
+                if len(img) > 7_000_000:
+                    self._json({"error": "图片太大（>5MB），先压缩或截小一点"}, 400)
+                    return
+                got = vision.llm_vision(img, byok, hint=hint)
+                if got:
+                    store.log_event(_visitor(self), "plan_ocr",
+                                    f"llm|{got.get('model')}|b{len(got['blocks'])}|t{len(got['todos'])}")
+                    self._json(got)
+                    return
+                if not byok["key"]:
+                    self._json({"need_ocr": True, "byok": False,
+                                "note": "没配视觉模型 Key，先在本机做 OCR（图片不上传）"})
+                    return
+                # 有 Key 但模型失败（该服务商无视觉能力/额度/网络）：退回本地 OCR
+                if not text:
+                    self._json({"need_ocr": True, "byok": True,
+                                "note": "模型读图失败，已退回本机 OCR"})
+                    return
+            if not text.strip():
+                self._json({"error": "需要 image 或 text"}, 400)
+                return
+            got = vision.parse_text(text, hint=hint)
+            store.log_event(_visitor(self), "plan_ocr",
+                            f"{got['source']}|b{len(got['blocks'])}|t{len(got['todos'])}")
+            self._json(got)
+            return
+        if path == "/api/admin/assumptions":
+            if not _admin_ok(self, parse_qs(urlparse(self.path).query)):
+                self._json({"error": "需要站主令牌"}, 403)
+                return
+            cur = store.get_kv("assumptions", {}) or {}
+            for k in ("manual_min_per_run", "read_min_per_item", "add_min_per_source"):
+                if isinstance(body.get(k), (int, float)):
+                    cur[k] = max(0, min(600, body[k]))
+            store.put_kv("assumptions", cur)
+            self._json({"ok": True, "assumptions": cur})
+            return
         if path == "/api/profile/infer":
             text = body.get("text", "")
             engine = Engine(store=store)
@@ -557,6 +701,7 @@ def main():
     print(f" anlangen v{__version__} · Web 工作台")
     print("=" * 60)
     print(f" 打开 http://127.0.0.1:{PORT}")
+    print(f" 站主看板 http://127.0.0.1:{PORT}/admin  （令牌：{admin_token()}）")
     print(f" 数据目录：{os.path.join(ROOT, 'data')}")
     print(" Ctrl+C 停止")
     print("=" * 60)

@@ -17,7 +17,7 @@ import json
 import os
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
 from .config import STORE_FILE, AUDIT_FILE
@@ -343,6 +343,62 @@ class Store:
 
     def put_profile(self, p: Profile) -> None:
         self._kv_put("profile", p.to_dict())
+
+    def get_kv(self, k: str, default=None):
+        v = self._kv_get(k)
+        return default if v is None else v
+
+    def put_kv(self, k: str, v) -> None:
+        self._kv_put(k, v)
+
+    # ---------------------------------------------------------------- 站主看板
+    def stats(self, days: int = 30) -> Dict:
+        """看板用的实测聚合：全部来自 visits/events/todos/contributions，无估算。"""
+        with self._lock:
+            q = self._conn.execute
+            visitors = q("SELECT COUNT(*) c FROM visits").fetchone()["c"]
+            ev_total = q("SELECT COUNT(*) c FROM events").fetchone()["c"]
+            by_kind = q("SELECT kind, COUNT(*) c FROM events GROUP BY kind ORDER BY c DESC").fetchall()
+            daily = q("SELECT substr(ts,1,10) d, COUNT(DISTINCT vid) v, COUNT(*) e FROM events "
+                      "GROUP BY d ORDER BY d ASC LIMIT ?", (days,)).fetchall()
+            active7 = q("SELECT COUNT(DISTINCT vid) c FROM events WHERE ts >= ?",
+                        ((datetime.now() - timedelta(days=7)).isoformat(timespec="seconds"),)).fetchone()["c"]
+            recent = q("SELECT vid,ts,kind,detail FROM events ORDER BY id DESC LIMIT 80").fetchall()
+            td = q("SELECT COUNT(*) c, COALESCE(SUM(done),0) d FROM todos").fetchone()
+            blocks = q("SELECT COUNT(*) c FROM schedule_blocks").fetchone()["c"]
+            srcs = q("SELECT COUNT(*) c FROM sources WHERE enabled=1").fetchone()["c"]
+            ct = q("SELECT COUNT(*) c, COALESCE(SUM(adds),0) s FROM contributions").fetchone()
+            cvis = q("SELECT COUNT(DISTINCT vid) c FROM contribution_visitors").fetchone()["c"]
+            span = q("SELECT MIN(ts) a, MAX(ts) b FROM events").fetchone()
+        return {
+            "visitors": visitors, "events_total": ev_total,
+            "events": [{"kind": r["kind"], "n": r["c"]} for r in by_kind],
+            "daily": [dict(r) for r in daily], "active_7d": active7,
+            "recent": [dict(r) for r in recent],
+            "todos": td["c"] or 0, "todos_done": td["d"] or 0,
+            "blocks": blocks, "sources": srcs,
+            "contrib_sites": ct["c"] or 0, "contrib_adds": ct["s"] or 0,
+            "contrib_visitors": cvis or 0,
+            "first_seen": span["a"] or "", "last_seen": span["b"] or "",
+        }
+
+    def tables(self, limit: int = 5000) -> Dict:
+        """整份导出：审计与使用记录原样给出，便于外部复算与留档。"""
+        with self._lock:
+            q = self._conn.execute
+            ev = q("SELECT id,vid,ts,kind,detail FROM events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            vs = q("SELECT vid,first_seen,last_seen,hits,ua,label FROM visits ORDER BY last_seen DESC LIMIT ?",
+                   (limit,)).fetchall()
+            td = q("SELECT id,date,text,done,created_at FROM todos ORDER BY date DESC, id DESC LIMIT ?",
+                   (limit,)).fetchall()
+            bl = q("SELECT id,weekday,start_hour,end_hour,label,created_at FROM schedule_blocks "
+                   "ORDER BY weekday,start_hour").fetchall()
+            co = q("SELECT url,host,category,adds,visitors,first_seen,last_seen FROM contributions "
+                   "ORDER BY adds DESC LIMIT ?", (limit,)).fetchall()
+            src = q("SELECT url,category,enabled FROM sources ORDER BY category,url").fetchall()
+        return {"events": [dict(r) for r in ev], "visits": [dict(r) for r in vs],
+                "todos": [dict(r) for r in td], "blocks": [dict(r) for r in bl],
+                "contributions": [dict(r) for r in co], "sources": [dict(r) for r in src]}
 
     def get_profile(self) -> Profile:
         return Profile.from_dict(self._kv_get("profile") or {})

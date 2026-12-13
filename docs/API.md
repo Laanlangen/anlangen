@@ -48,6 +48,20 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/templates` | 内置模板列表 |
 | GET | `/api/llm/status` | 当前模型接入状态（provider / model / available） |
 | POST | `/api/expand` | 一句话需求 → 圈定信源内的检索词表（LLM 或规则降级） |
+| GET | `/api/vision/providers` | 支持「看图」的服务商与默认视觉模型 |
+| POST | `/api/vision/parse` | 截图/文字 → 日程与待办。`{image?, text?, hint?}` + BYOK 头；无 Key 返回 `need_ocr` 让前端本地 OCR 后再传 `text` |
+| GET | `/api/calendar` | 时间段与待办 |
+| POST | `/api/calendar` | `op`：`add_block` / `del_block` / `add_todo` / `toggle_todo` / `del_todo` |
+| POST | `/api/run/async`、`GET /api/run/status`、`POST /api/tasks/stop` | 多领域并行真实采集与进度 |
+| GET | `/api/crowd` | 众包热度（匿名汇总） |
+| GET | `/api/usage` | 匿名使用概况 |
+| GET | `/admin` | 站主看板（令牌门禁） |
+| GET | `/api/admin/overview?token=` | 实测指标 + 效率估算 |
+| GET | `/api/admin/export?token=&fmt=json\|md\|csv` | 完整导出 |
+| POST | `/api/admin/assumptions?token=` | 修改效率估算口径 |
+
+站主令牌：环境变量 `ANLANGEN_ADMIN_TOKEN`，未设置时首次启动生成到 `data/admin_token.txt`。
+BYOK 头：`X-LLM-Key` / `X-LLM-Provider` / `X-LLM-Model`，服务端不落盘。
 
 启动：`python server.py`，默认 `http://127.0.0.1:8766`。
 

@@ -80,7 +80,7 @@
         <button id="btnLlmClear">清除</button>
         <span class="note" id="llmSaveNote"></span>
       </div>
-      <p class="note" style="margin-top:8px">不填 Key 也能用：扩展关键词会走内置规则词表，结果是「词面扩展」而不是大模型理解；采集本身从不调用模型，永远零消耗。</p>
+      <p class="note" style="margin-top:8px">不填 Key 也能用：扩展关键词会走内置规则词表，结果是「词面扩展」而不是大模型理解；采集本身从不调用模型，永远零消耗。<b>日程/日报的截图识别</b>若想更准，填一个带视觉能力的 Key（通义 qwen-vl / 智谱 GLM-4V 有免费额度）；不填就走本机 OCR，图片不出你的电脑。</p>
     </details>
     <div class="task-head">
       <span class="task-title">采集任务</span>
@@ -161,7 +161,35 @@
   </section>
 
   <section class="panel" id="panel-plan">
-    <div class="row">
+    <div class="ocr-box">
+      <div class="task-head" style="margin:0 0 10px;border-top:none;padding-top:0">
+        <span class="task-title">截图识别 · 自动填充</span>
+        <span class="note" id="ocrNote">截一张课程表 / 排班表 / 待办清单，识别后一键填进来</span>
+      </div>
+      <div class="ocr-drop" id="ocrDrop">
+        <input type="file" id="ocrFile" accept="image/*" hidden>
+        <b>点这里选图</b>、把图片拖进来，或直接 Ctrl+V 粘贴截图
+        <div class="note" style="margin-top:6px">图片不落服务器：没配模型 Key 时在你本机 OCR；配了视觉模型 Key 才会把图发给你自己的模型服务商。</div>
+      </div>
+      <img id="ocrPreview" class="ocr-preview" alt="待识别截图" hidden>
+      <div class="row" style="margin-top:12px">
+        <label><span>识别目标</span><select id="ocrMode">
+          <option value="auto">日程 + 待办（自动判断）</option>
+          <option value="todo">只抽待办（日报 / 工作汇报截图）</option>
+        </select></label>
+        <label class="wide"><span>识不出来？直接把文字粘在这里</span>
+          <input id="ocrText" placeholder="例：周一 9:00-11:00 采集实习信息"></label>
+      </div>
+      <div class="actions">
+        <button class="primary" id="btnOcr">识别</button>
+        <button class="mini" id="btnOcrPaste">从剪贴板读图</button>
+        <button class="mini" id="btnOcrClear">清除</button>
+        <span class="note" id="ocrStatus"></span>
+      </div>
+      <div id="ocrResult"></div>
+    </div>
+
+    <div class="row" style="margin-top:26px">
       <label><span>星期</span><select id="planWeekday">
         <option value="1">周一</option><option value="2">周二</option><option value="3">周三</option>
         <option value="4">周四</option><option value="5">周五</option><option value="6">周六</option>
@@ -183,6 +211,10 @@
   </section>
 
   <section class="panel" id="panel-report">
+    <div class="actions" style="margin-bottom:12px">
+      <button class="mini" id="btnReportOcr">截图补日报 / 待办</button>
+      <span class="note">把汇报截图丢进去，自动抽出待办条目，不用手打。</span>
+    </div>
     <pre class="report" id="reportView">暂无日报</pre>
   </section>
 
@@ -193,6 +225,7 @@
 
 <footer class="foot">
   <span>anlangen · 零依赖 · 合规优先</span>
+  <a class="foot-link" href="/admin">站主看板</a>
   <span class="barcode">||| ||| || ||| || | |||</span>
 </footer>
 </div>

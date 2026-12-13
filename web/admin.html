@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>anlangen · 站主看板</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+.adm-wrap{max-width:1080px;margin:0 auto;padding:0 40px 60px}
+.adm-gate{max-width:460px;margin:80px auto;border:1px solid var(--line);background:var(--paper-2);padding:26px}
+.adm-gate h1{font-family:var(--serif);font-size:26px;font-weight:400;margin:0 0 8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:3px;background:var(--line);border:1px solid var(--line);margin:18px 0}
+.card{background:var(--paper-2);padding:16px 18px}
+.card .k{font-size:11px;color:var(--ink-2)}
+.card .v{font-family:var(--serif);font-size:30px;line-height:1.2;color:var(--accent)}
+.card .d{font-size:10px;color:var(--ink-2);margin-top:4px}
+.est{border:1px solid var(--line);padding:18px;margin:18px 0;background:var(--paper-2)}
+.est-line{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:1px dashed var(--line);padding:8px 0;font-size:12px}
+.est-line b{font-family:var(--serif);font-size:20px;color:var(--ink)}
+.est-total{font-family:var(--serif);font-size:34px;color:var(--accent);margin-top:12px}
+.est-total span{font-size:12px;font-family:var(--font);color:var(--ink-2);margin-left:8px}
+.spark{display:flex;align-items:flex-end;gap:3px;height:90px;border-bottom:1px solid var(--line);padding-top:10px}
+.spark i{flex:1;background:var(--accent);opacity:.55;min-height:2px;position:relative}
+.spark i:hover{opacity:1}
+.tbl{width:100%;border-collapse:collapse;font-size:11px;margin-top:10px}
+.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
+.tbl th{color:var(--ink-2);font-weight:400}
+.tbl td.mono{font-family:ui-monospace,monospace;font-size:10px;color:var(--ink-2)}
+@media(max-width:720px){.adm-wrap{padding:0 14px 40px}.card .v{font-size:24px}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <div class="brand">anlangen<i>.</i> 站主看板</div>
+    <div class="status"><a class="foot-link" href="/">← 回工作台</a></div>
+  </header>
+</div>
+
+<div class="adm-gate" id="gate">
+  <h1>输入站主令牌</h1>
+  <p class="note">令牌在启动日志里，也在服务器 <code>data/admin_token.txt</code>；云端部署时用环境变量 <code>ANLANGEN_ADMIN_TOKEN</code> 指定。只存在这台设备浏览器里。</p>
+  <input id="token" type="password" placeholder="admin token" style="width:100%;margin:10px 0">
+  <button class="primary" id="btnEnter" style="width:100%">进入</button>
+  <p class="note" id="gateNote" style="margin-top:8px"></p>
+</div>
+
+<div class="adm-wrap" id="main" hidden>
+  <h1 style="font-family:var(--serif);font-size:28px;font-weight:400;margin:34px 0 4px">使用与效率</h1>
+  <p class="note" id="gen">加载中…</p>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="est" id="estBox"></div>
+
+  <h2 style="font-family:var(--serif);font-size:17px;font-weight:400;margin:30px 0 6px">近 30 天活跃</h2>
+  <div class="spark" id="spark"></div>
+  <p class="note" id="sparkNote"></p>
+
+  <h2 style="font-family:var(--serif);font-size:17px;font-weight:400;margin:30px 0 6px">动作分布</h2>
+  <div id="kinds"></div>
+
+  <h2 style="font-family:var(--serif);font-size:17px;font-weight:400;margin:30px 0 6px">最近记录</h2>
+  <div id="recent"></div>
+
+  <h2 style="font-family:var(--serif);font-size:17px;font-weight:400;margin:30px 0 6px">导出（履历 / 企业展示用）</h2>
+  <div class="actions">
+    <button class="primary" id="btnExpMd">导出 Markdown（贴 README）</button>
+    <button id="btnExpJson">导出完整 JSON（全表）</button>
+    <button class="mini" id="btnExpCsv">动作统计 CSV</button>
+  </div>
+  <p class="note">Markdown 含实测指标 + 可复算的效率口径；JSON 是 events / visits / todos / blocks / contributions / sources 原表，换机器、写论文、做尽调都能复算。数据只在你自己的库里，导不导出由你决定。</p>
+</div>
+
+<script src="/admin.js"></script>
+</body>
+</html>

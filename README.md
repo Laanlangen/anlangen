@@ -95,7 +95,10 @@ python server.py
 - 添加网站（自动探测朝向）
 - 选择时间窗（3 天 / 5 天 / 1 月）
 - 选择或自定义重点模板
-- 一键"采集并提炼"，查看情报卡片
+- 一句话需求 → 扩展检索词 → 在**你圈定的网站里**找（模型只做理解，不替你全网搜）
+- 多领域并行采集，各自显示进度；真实采集按文档每站限速 2–8 秒
+- 日程（按星期 × 时段）+ 每日待办；**截图识别**自动填充
+- 站主看板 `/admin`：多少人用、省了多少时间、一键导出
 - 查看每次采集的请求元数据（可审计）
 
 ### 3. 作为库调用
@@ -135,11 +138,16 @@ anlangen/
 │   ├── scheduler.py          球式反弹调度（串行/限速/错峰）
 │   ├── compliance.py         robots.txt / RFC 9309 检查
 │   ├── engine.py             主引擎串联
+│   ├── llm.py                关键词借喻（BYOK，服务端不存 Key）
+│   ├── vision.py             截图 → 日程/待办（视觉模型 + 规则解析）
+│   ├── impact.py             站主看板指标与效率口径
 │   └── report.py             情报日报生成
 ├── web/                      前端（原生 HTML/CSS/JS）
-│   ├── index.html
+│   ├── index.html            工作台
 │   ├── style.css
-│   └── app.js
+│   ├── app.js
+│   ├── admin.html            站主看板（令牌门禁）
+│   └── admin.js
 ├── data/                     数据与样例
 │   ├── demo_sources.json
 │   └── demo_report.md（运行后生成）
@@ -150,7 +158,8 @@ anlangen/
 │   ├── ORIGINALITY.md        原创性声明
 │   └── API.md                接口文档
 └── tests/
-    └── test_engine.py        单元测试（标准库 unittest）
+    ├── test_engine.py        单元测试（标准库 unittest）
+    └── test_vision.py        截图解析与看板口径
 ```
 
 ---
@@ -184,6 +193,43 @@ python -m unittest discover -s tests -v
 「模型调用失败」而不是「未配置」——两种降级原因分开标注。
 
 对应接口：`POST /api/expand`（一句话需求 → 词表）、`GET /api/llm/status`（当前模型状态）。
+
+---
+
+## 截图识别：日程与待办（两条路，都不花站主的钱）
+
+课程表、排班表、会议通知、工作汇报——截一张图丢进「日程」页，识别后勾选导入。
+
+| 路线 | 怎么做 | 成本 | 图片去哪 |
+| --- | --- | --- | --- |
+| A 本机 OCR → 规则解析 | 浏览器 Tesseract.js（chi_sim+eng）出文字，服务端规则拆成时间/事项 | **0 元** | 不出你的电脑 |
+| B 视觉模型直读 | 请求自带 Key（qwen-vl / GLM-4V / GPT-4o-mini / llava），模型回严格 JSON | 花**调用者自己**的额度 | 只发给你自己的服务商 |
+
+两条路的输出形状一致：`{"blocks":[{weekday,start_hour,end_hour,label}], "todos":[{date,text}]}`。
+能认的写法：`周一 / 星期三 / 礼拜5`、`9:00-11:00 / 9点-11点 / 14时到16时 / 20:30~22:00`、
+`3月5日 / 2026-03-05`；认不出时间的独立一行当待办，页码与纯符号会被丢掉（`tests/test_vision.py` 覆盖）。
+「识别目标」选「只抽待办」时，日报截图里带时间的事件也收进待办，不占周历。
+
+为什么规则解析放在服务端：本地 OCR 和手动粘贴共用同一份实现，不会两边漂移，可测，且零 token。
+
+---
+
+## 站主看板与数据导出（履历 / 企业展示）
+
+`/admin` 需要站主令牌（启动日志打印，或 `data/admin_token.txt`；云端用 `ANLANGEN_ADMIN_TOKEN` 指定）。
+看板把匿名记录算成两组数，分开标注，绝不混：
+
+- **实测**：独立设备数、近 7 天活跃、采集轮次、提炼条数、圈定信源、待办完成率、众包贡献
+- **估算**：每轮采集替代人工 25 分钟 × 轮次、每条情报通读 3 分钟 × 条数、每次登记信源 4 分钟 × 次数
+  —— 三个系数在看板上可改，导出的 Markdown 里把算式原样写出，别人可以自己复算
+
+导出三件：
+
+- `GET /api/admin/export?fmt=md&token=…` → GitHub README 可直接贴的表格 + 口径说明
+- `GET /api/admin/export?fmt=json&token=…` → `events / visits / todos / blocks / contributions / sources` 全表
+- `GET /api/admin/export?fmt=csv&token=…` → 动作分布 CSV
+
+数据始终在你自己的库（SQLite）；要放到 GitHub 做项目展示，是**你主动导出**这一步，不是平台默认采集。
 
 ---
 

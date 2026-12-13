@@ -178,6 +178,19 @@ button.mini.stop{margin-left:auto;color:var(--alert);border-color:var(--line)}
 .pg-tag{display:inline-block;font-size:10px;background:var(--accent);color:#fff;padding:2px 6px;cursor:pointer;border-radius:2px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .list-item.done > div > div:first-child{text-decoration:line-through;opacity:.5}
 
+/* ---------- 截图识别 ---------- */
+.ocr-box{border:1px solid var(--line);background:var(--paper-2);padding:16px 18px}
+.ocr-drop{border:1px dashed var(--line);padding:18px;text-align:center;font-size:12px;color:var(--ink-2);cursor:pointer;background:var(--paper)}
+.ocr-drop.hot{border-color:var(--accent);background:var(--accent-soft);color:var(--ink)}
+.ocr-drop b{color:var(--accent);font-weight:500}
+.ocr-preview{display:block;max-width:100%;max-height:260px;margin-top:12px;border:1px solid var(--line)}
+.ocr-list{display:grid;gap:6px;margin-top:10px}
+.ocr-item{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:6px 2px;font-size:12px}
+.ocr-tag{font-family:ui-monospace,monospace;font-size:10px;background:var(--accent-soft);color:var(--accent);padding:2px 6px;white-space:nowrap}
+
+.foot-link{color:var(--ink-2);text-decoration:none;border-bottom:1px solid var(--line);font-size:11px}
+.foot-link:hover{color:var(--accent);border-color:var(--accent)}
+
 /* ---------- 移动端 ---------- */
 @media (max-width:720px){
   body{padding:0 14px}
