@@ -947,7 +947,7 @@ function renderSphere(nodes, spread) {
     node._p = { x: Math.cos(th) * rr, y: y, z: Math.sin(th) * rr };
   });
 
-  const R = 250 * SPHERE.spread, F = 880;
+  const R = 186 * SPHERE.spread, F = 450;
 
   function project(p) {
     const cy = Math.cos(SPHERE.yaw), sy = Math.sin(SPHERE.yaw);
