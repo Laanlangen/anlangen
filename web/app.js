@@ -99,9 +99,11 @@ async function loadLlmStatus() {
     const bk = myKey();
     const sel = $('#llmProvider');
     if (sel && !sel.options.length && s.providers) {
+      const canSee = {dashscope:1, zhipu:1, moonshot:1, ollama:1};
       s.providers.forEach(p => {
         const o = document.createElement('option');
-        o.value = p.id; o.textContent = p.label + ' · ' + p.model;
+        o.value = p.id;
+        o.textContent = p.label + ' · ' + p.model + (canSee[p.id] ? ' · 可识图' : '');
         sel.appendChild(o);
       });
       sel.value = (bk && bk.provider) || s.provider || 'deepseek';
