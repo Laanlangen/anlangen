@@ -72,9 +72,50 @@ async function loadLlmStatus() {
   const n = $('#llmNote'); if (!n) return;
   try {
     const s = await api('/api/llm/status');
-    n.textContent = s.available ? ('模型：' + s.provider + ' / ' + s.model) : '模型：未配置（走规则词表）';
+    n.textContent = s.available
+      ? ('模型：' + s.provider + ' / ' + s.model + (s.key_tail ? '（' + s.key_tail + '）' : ''))
+      : '模型：未配置（走规则词表）';
+    // 线上实例拒绝写入 key（防止拿到分享链接的人消耗你的额度），此时把入口藏起来
+    const box = document.querySelector('.llm-box');
+    if (box && s.can_config === false) {
+      box.hidden = true;
+      n.textContent += '　· 线上不存 Key，零消耗';
+    }
+    const sel = $('#llmProvider');
+    if (sel && !sel.options.length && s.providers) {
+      s.providers.forEach(p => {
+        const o = document.createElement('option');
+        o.value = p.id; o.textContent = p.label + ' · ' + p.model;
+        sel.appendChild(o);
+      });
+      sel.value = s.provider || 'deepseek';
+    }
   } catch (e) { n.textContent = '模型：未知'; }
 }
+
+/* 模型接入：保存 key 后立刻用一句话实测，验证是真在跑还是降级 */
+$('#btnLlmSave').addEventListener('click', async () => {
+  const btn = $('#btnLlmSave'); const note = $('#llmSaveNote');
+  const key = ($('#llmKey').value || '').trim();
+  if (!key) { note.textContent = '先粘贴 Key'; return; }
+  btn.disabled = true; note.textContent = '保存中…';
+  try {
+    const st = await api('/api/llm/config', {method:'POST',
+      body:{provider: $('#llmProvider').value, key}});
+    note.textContent = '已保存（' + st.provider + ' / ' + st.model + '），正在测试…';
+    const r = await api('/api/expand', {method:'POST',
+      body:{intent:'我想找浙江的国土空间规划实习，最好有截止时间', template:'实习'}});
+    if (r.source === 'llm') {
+      note.textContent = '连接成功 · 模型返回 ' + (r.keywords || []).length + ' 个词';
+      $('#kw').value = (r.keywords || []).join(' ');
+    } else {
+      note.textContent = '已保存，但调用失败（' + (r.note || '未知原因') + '），当前走规则词表';
+    }
+    $('#llmKey').value = '';
+    loadLlmStatus();
+  } catch (e) { note.textContent = '保存失败：' + esc(e); }
+  finally { btn.disabled = false; }
+});
 
 $('#btnDemo').addEventListener('click', async () => {
   const btn = $('#btnDemo'); btn.disabled = true; status('演示采集中');

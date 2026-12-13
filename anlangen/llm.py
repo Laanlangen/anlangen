@@ -34,12 +34,21 @@ import urllib.request
 from typing import Dict, List, Optional
 
 PRESETS: Dict[str, Dict[str, str]] = {
-    "deepseek":  {"base": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
-    "zhipu":     {"base": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4-flash"},
-    "dashscope": {"base": "https://dashscope.aliyuncs.com/compatible-mode/v1", "model": "qwen-turbo"},
-    "moonshot":  {"base": "https://api.moonshot.cn/v1", "model": "moonshot-v1-8k"},
-    "ollama":    {"base": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b"},
+    "deepseek":  {"base": "https://api.deepseek.com/v1", "model": "deepseek-chat",
+                  "label": "DeepSeek（便宜、中文稳）"},
+    "dashscope": {"base": "https://dashscope.aliyuncs.com/compatible-mode/v1", "model": "qwen-turbo",
+                  "label": "通义千问 / 阿里百炼（有免费额度）"},
+    "moonshot":  {"base": "https://api.moonshot.cn/v1", "model": "moonshot-v1-8k",
+                  "label": "Moonshot Kimi（长上下文）"},
+    "zhipu":     {"base": "https://open.bigmodel.cn/api/paas/v4", "model": "glm-4-flash",
+                  "label": "智谱 GLM-4-Flash（免费，但部分网络连不上）"},
+    "ollama":    {"base": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b",
+                  "label": "本地 Ollama（不联网、不花钱）"},
 }
+
+# 运行时配置落盘位置：不进仓库（.gitignore），只在本机/本实例生效
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "data", "llm_config.json")
 
 SYSTEM_PROMPT = (
     "你是检索词扩展器。用户不是在公网搜索，而是在【他自己圈定的一批网站】里找东西。\n"
@@ -57,13 +66,45 @@ _cache: Dict[str, List[str]] = {}
 _CACHE_MAX = 64
 
 
+def _file_cfg() -> Dict[str, str]:
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            d = json.load(f)
+        return {k: str(d.get(k) or "") for k in ("provider", "key", "base", "model")}
+    except Exception:
+        return {}
+
+
+def save_config(provider: str = "", key: str = "", base: str = "", model: str = "") -> Dict[str, str]:
+    """把配置写进 data/llm_config.json（不进仓库）。空值不会覆盖已有值。"""
+    d = _file_cfg()
+    provider = (provider or "").strip().lower()
+    if provider:
+        d["provider"] = provider
+    if key:
+        d["key"] = key.strip()
+    if base:
+        d["base"] = base.strip().rstrip("/")
+    if model:
+        d["model"] = model.strip()
+    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    _cache.clear()
+    return d
+
+
 def _cfg() -> Dict[str, str]:
-    provider = (os.environ.get("ANLANGEN_LLM_PROVIDER") or "").strip().lower()
+    f = _file_cfg()
+    provider = ((os.environ.get("ANLANGEN_LLM_PROVIDER") or f.get("provider") or "")
+                .strip().lower())
     preset = PRESETS.get(provider, {})
     return {
-        "key": (os.environ.get("ANLANGEN_LLM_KEY") or "").strip(),
-        "base": (os.environ.get("ANLANGEN_LLM_BASE") or preset.get("base") or PRESETS["deepseek"]["base"]).rstrip("/"),
-        "model": (os.environ.get("ANLANGEN_LLM_MODEL") or preset.get("model") or PRESETS["deepseek"]["model"]).strip(),
+        "key": (os.environ.get("ANLANGEN_LLM_KEY") or f.get("key") or "").strip(),
+        "base": (os.environ.get("ANLANGEN_LLM_BASE") or f.get("base") or preset.get("base")
+                 or PRESETS["deepseek"]["base"]).rstrip("/"),
+        "model": (os.environ.get("ANLANGEN_LLM_MODEL") or f.get("model") or preset.get("model")
+                  or PRESETS["deepseek"]["model"]).strip(),
         "provider": provider or "deepseek",
     }
 
@@ -75,8 +116,13 @@ def available() -> bool:
 
 def status() -> Dict[str, object]:
     c = _cfg()
-    return {"available": bool(c["key"]), "provider": c["provider"],
-            "base": c["base"], "model": c["model"]}
+    return {
+        "available": bool(c["key"]), "provider": c["provider"],
+        "base": c["base"], "model": c["model"],
+        "key_tail": ("…" + c["key"][-4:]) if c["key"] else "",
+        "providers": [{"id": k, "label": v.get("label", k), "model": v.get("model", "")}
+                      for k, v in PRESETS.items()],
+    }
 
 
 def _post(url: str, payload: dict, headers: dict, timeout: float) -> dict:

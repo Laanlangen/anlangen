@@ -54,6 +54,9 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{opacity:.9;color:#fff}
 button:disabled{opacity:.4;cursor:not-allowed}
 .check-label{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--ink-2);margin:0}
+.llm-box{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.llm-box summary{font-size:12px;color:var(--ink-2);cursor:pointer;letter-spacing:.02em}
+.llm-box summary:hover{color:var(--accent)}
 input[type=checkbox]{width:auto;accent-color:var(--accent)}
 .actions{display:flex;gap:10px;align-items:center;margin-top:4px}
 

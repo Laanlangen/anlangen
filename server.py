@@ -37,6 +37,38 @@ _job = {"running": False, "done": 0, "total": 0, "url": "", "error": "",
         "result": None, "mode": "real", "started": ""}
 _job_lock = threading.Lock()
 
+# ---- 模型调用的花钱防护 --------------------------------------------------
+# 分享链接是给朋友的：一次 /api/expand 会在你的账号上消耗 token。
+# 三条闸门，任何一条触发都不再调模型，而是降级到规则词表（不花钱）：
+#   1) 必须在本机配置 key；线上实例默认**拒绝**写入 key（除非显式设了 ANLANGEN_OWNER_TOKEN）
+#   2) 全站每日调用总上限（默认 40 次，ANLANGEN_LLM_DAILY_CAP 可改）
+#   3) 单个 IP 每日上限（默认 6 次）
+_LLM_DAILY_CAP = int(os.environ.get("ANLANGEN_LLM_DAILY_CAP") or 40)
+_LLM_IP_CAP = int(os.environ.get("ANLANGEN_LLM_IP_DAILY_CAP") or 6)
+_llm_usage = {"date": "", "total": 0, "by_ip": {}}
+
+
+def _llm_gate(ip: str):
+    """返回 (是否允许调用模型, 不允许的原因)。调用前必须过这道闸。"""
+    import datetime as _dt
+    today = _dt.date.today().isoformat()
+    if _llm_usage["date"] != today:
+        _llm_usage.update(date=today, total=0, by_ip={})
+    if _llm_usage["total"] >= _LLM_DAILY_CAP:
+        return False, f"今日模型调用已达全站上限 {_LLM_DAILY_CAP} 次，已降级到规则词表"
+    if _llm_usage["by_ip"].get(ip, 0) >= _LLM_IP_CAP:
+        return False, f"同一来源今日模型调用已达 {_LLM_IP_CAP} 次，已降级到规则词表"
+    return True, ""
+
+
+def _llm_spend(ip: str):
+    _llm_usage["total"] += 1
+    _llm_usage["by_ip"][ip] = _llm_usage["by_ip"].get(ip, 0) + 1
+
+
+def _is_local(ip: str) -> bool:
+    return ip in ("127.0.0.1", "::1", "localhost")
+
 
 def _build_template(tdata):
     """从请求体构造模板，内置优先、自定义从 store 取完整定义。"""
@@ -171,7 +203,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"sources": [s.to_dict() for s in store.get_sources()]})
             return
         if path == "/api/llm/status":
-            self._json(llm.status())
+            st = llm.status()
+            owner = os.environ.get("ANLANGEN_OWNER_TOKEN") or ""
+            st.update({
+                "can_config": _is_local(self.client_address[0]) or bool(owner),
+                "daily_cap": _LLM_DAILY_CAP,
+                "ip_cap": _LLM_IP_CAP,
+                "used_today": _llm_usage["total"],
+            })
+            self._json(st)
             return
         if path == "/api/templates":
             builtin = [Template.internship().to_dict(), Template.business().to_dict(),
@@ -303,6 +343,34 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self._json(result)
             return
+        if path == "/api/llm/config":
+            # 运行时配置模型：填 key 即可用，不必重新部署（配置只落在 data/llm_config.json）
+            # 安全闸：线上实例默认**拒绝**写入 key —— 否则拿到分享链接的任何人
+            # 都能把你的 key 配上去，然后不断调用花你的钱。
+            owner = os.environ.get("ANLANGEN_OWNER_TOKEN") or ""
+            if not _is_local(self.client_address[0]):
+                token = self.headers.get("X-Anlangen-Owner") or ""
+                if not owner or token != owner:
+                    self._json({"error": "线上实例不接受远程写入模型密钥。"
+                                         "请在本机配置（或在部署环境设置 ANLANGEN_LLM_KEY）。",
+                                "can_config": False}, 403)
+                    return
+            provider = (body.get("provider") or "").strip()
+            key = (body.get("key") or "").strip()
+            model = (body.get("model") or "").strip()
+            if not provider and not key and not model:
+                self._json({"error": "provider / key / model 至少给一个"}, 400)
+                return
+            if provider and provider not in llm.PRESETS:
+                self._json({"error": f"未知 provider：{provider}",
+                            "providers": list(llm.PRESETS)}, 400)
+                return
+            llm.save_config(provider=provider, key=key, model=model)
+            st = llm.status()
+            store.audit({"event": "llm_config", "provider": st["provider"],
+                         "model": st["model"], "key_tail": st["key_tail"]})
+            self._json(st)
+            return
         if path == "/api/expand":
             # 反客为主：把一句自然语言需求扩成「在圈定信源里该找什么」的词表
             intent = (body.get("intent") or "").strip()
@@ -310,14 +378,25 @@ class Handler(BaseHTTPRequestHandler):
             if not intent:
                 self._json({"error": "intent 必填"}, 400)
                 return
-            kws = llm.expand_keywords(intent, tname)
+            ip = self.client_address[0]
+            allow, why = _llm_gate(ip) if llm.available() else (False, "")
+            kws = None
+            if allow:
+                kws = llm.expand_keywords(intent, tname)
+                if kws:
+                    _llm_spend(ip)          # 只有真调用成功才计入配额
             if kws:
-                self._json({"keywords": kws, "source": "llm", "model": llm.status().get("model")})
+                self._json({"keywords": kws, "source": "llm", "model": llm.status().get("model"),
+                            "used_today": _llm_usage["total"], "daily_cap": _LLM_DAILY_CAP})
             else:
                 from anlangen.pro import KeywordBorrow
                 fallback = KeywordBorrow().expand(intent)
-                note = ("模型调用失败或超时，已降级到规则词表" if llm.available()
-                        else "未配置模型密钥，已用规则词表降级")
+                if why:
+                    note = why
+                elif llm.available():
+                    note = "模型调用失败或超时，已降级到规则词表"
+                else:
+                    note = "未配置模型密钥，已用规则词表降级"
                 self._json({"keywords": fallback, "source": "rule", "note": note})
             return
         if path == "/api/profile/infer":
