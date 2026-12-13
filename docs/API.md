@@ -49,19 +49,13 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 
 启动：`python server.py`，默认 `http://127.0.0.1:8766`。
 
-## 企业内部接口（独立服务，默认关闭）
+## 企业内部接口（私有交付，不在本仓库）
 
-见 [INTERNAL.md](INTERNAL.md)。启动 `python internal_server.py 8771`（需主密钥）。
-所有接口需 HMAC 签名头（X-Alk-Key-Id / X-Alk-Timestamp / X-Alk-Nonce / X-Alk-Signature）：
+企业内部授权部署是独立进程、独立端口、独立密钥体系的一套服务，
+接口契约与鉴权细节随私有交付件提供，不在公开仓库中列出。
 
-| 方法 | 路径 | scope | 说明 |
-|---|---|---|---|
-| POST | `/api/internal/collect` | collect | 采集（仅授权域名） |
-| GET | `/api/internal/intel` | read | 读情报（仅授权来源） |
-| POST | `/api/internal/export` | export | 导出日报 |
-| GET | `/api/internal/audit` | read | 本密钥审计 |
-
-密钥管理用 `python keytool.py`，详见 INTERNAL.md。
+公开仓库只说明其能力边界：按租户签发的密钥、请求级防重放、scope 分级的采集/读取/导出、可核验的审计哈希链。
+需要内部部署的企业方可通过仓库主页联系方式沟通。
 
 ## 数据模型
 

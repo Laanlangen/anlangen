@@ -52,7 +52,7 @@ WCEB 榜单（webcontentextraction.org，2026-04，[16]）词级 F1：
 - 行为特征（请求间隔、滚动、鼠标）
 - 蜜罐链接、验证码、行为 ML（Cloudflare Bot Management 等）
 
-**换 IP 只解决最浅一层，指纹和行为才是核心**——所以"代理池猛抓"又贵又脆。anlangen 的合规阶梯（[20][21]）：API → RSS → robots.txt(RFC 9309) + 限速错峰 → 真实浏览器渲染 → 内部授权模式。
+**换 IP 只解决最浅一层，指纹和行为才是核心**——所以"代理池猛抓"又贵又脆。anlangen 的合规阶梯（[20][21]）：API → RSS → robots.txt(RFC 9309) + 限速错峰 → 真实浏览器渲染 → 仅在已授权信源内的企业内部部署。
 
 **大势**：Cloudflare 负责任 AI 机器人原则（[20]）、Content Signals Policy、Pay per Crawl / Pay per Use、Search/Agent/Training 三类机器人分化（[21][22]）。
 

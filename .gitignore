@@ -24,6 +24,16 @@ data/latest_result.json
 Thumbs.db
 *.log
 
+# 私有交付件（企业授权部署）——严禁进入公开仓库
+internal_server.py
+keytool.py
+demo_internal.py
+docs/INTERNAL.md
+tests/test_enterprise.py
+anlangen/pro/internal.py
+anlangen/pro/enterprise.py
+private/
+
 # 编辑器
 .vscode/
 .idea/
