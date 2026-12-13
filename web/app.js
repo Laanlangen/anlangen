@@ -3,13 +3,40 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-function visitorId() {
-  let v = localStorage.getItem('anlangen.vid');
-  if (!v) {
-    v = 'v-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-    localStorage.setItem('anlangen.vid', v);
-  }
-  return v;
+/* 匿名身份：设备号由服务端签发（签名令牌），指纹用于认出同一个人的不同设备 */
+let VID = localStorage.getItem('anlangen.vid') || '';
+function visitorId() { return VID || 'anon'; }
+function fingerprint() {
+  let canvas = '';
+  try {
+    const c = document.createElement('canvas');
+    c.width = 200; c.height = 40;
+    const g = c.getContext('2d');
+    g.textBaseline = 'top'; g.font = '14px Arial';
+    g.fillStyle = '#2E7D6B'; g.fillRect(0, 0, 60, 20);
+    g.fillStyle = '#F7F5EF'; g.fillText('anlangen 情报 abc', 2, 2);
+    canvas = c.toDataURL().slice(-72);
+  } catch (e) {}
+  const n = navigator;
+  return {
+    canvas, tz: (Intl.DateTimeFormat().resolvedOptions().timeZone || ''),
+    screen: screen.width + 'x' + screen.height, dpr: String(window.devicePixelRatio || 1),
+    platform: (n.userAgentData && n.userAgentData.platform) || n.platform || '',
+    lang: n.language || '', cores: String(n.hardwareConcurrency || ''),
+    mem: String(n.deviceMemory || ''),
+    fonts: String(document.fonts && document.fonts.check('14px "PingFang SC"')),
+  };
+}
+async function ensureIdentity() {
+  if (VID && VID.indexOf('v1.') === 0) return;
+  try {
+    const r = await fetch('/api/identity', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({vid: VID || '', fp: fingerprint()}),
+    });
+    const d = await r.json();
+    if (d && d.vid) { VID = d.vid; localStorage.setItem('anlangen.vid', VID); }
+  } catch (e) { /* 离线也能用，只是这次不计入统计 */ }
 }
 async function api(path, opts = {}) {
   const headers = {'Content-Type':'application/json', 'X-Anlangen-Visitor': visitorId()};
@@ -817,6 +844,7 @@ if ($('#topoSpread')) $('#topoSpread').addEventListener('change', renderTopology
 
 /* 初始化 */
 (async function init() {
+  await ensureIdentity();
   await showTab(location.hash.slice(1) || 'run');
   await loadTemplates();
   await loadLlmStatus();

@@ -70,6 +70,8 @@ class TestParseText(unittest.TestCase):
 class TestImpact(unittest.TestCase):
     def _stats(self):
         return {"visitors": 4, "active_7d": 3, "events_total": 20,
+                "persons": 3, "devices": 4, "per_person": 1.33, "merged": 1,
+                "signed": 4, "legacy": 0, "networks": 2, "tamper": 0,
                 "events": [{"kind": "run_start", "n": 2}, {"kind": "add_source", "n": 5}],
                 "daily": [], "recent": [], "todos": 10, "todos_done": 6, "blocks": 3,
                 "sources": 12, "contrib_sites": 4, "contrib_adds": 5,
@@ -90,7 +92,7 @@ class TestImpact(unittest.TestCase):
     def test_markdown_has_tables(self):
         md = impact.markdown(impact.overview(self._stats(), None, 3))
         self.assertIn("## 使用与效率记录", md)
-        self.assertIn("| 独立使用者 | 4 |", md)
+        self.assertIn("| 独立真人 | 3 |", md)
         self.assertIn("口径", md)
 
 

@@ -82,6 +82,16 @@ CREATE TABLE IF NOT EXISTS contribution_visitors (
     vid TEXT NOT NULL,
     PRIMARY KEY (url, vid)
 );
+CREATE TABLE IF NOT EXISTS persons (
+    person     TEXT PRIMARY KEY,
+    fp         TEXT,
+    fp_hash    TEXT,
+    ip_hint    TEXT,
+    first_seen TEXT,
+    last_seen  TEXT,
+    vids       INTEGER DEFAULT 0,
+    hits       INTEGER DEFAULT 0
+);
 """
 
 
@@ -104,6 +114,17 @@ class Store:
                 pass
             self._conn.commit()
         self._migrate_legacy_json()
+        self._ensure_identity_columns()
+
+    def _ensure_identity_columns(self) -> None:
+        """老库补列：身份归并是后加的，不能要求用户重建库。"""
+        want = {"person": "TEXT", "fp_hash": "TEXT", "ip_hint": "TEXT", "trust": "TEXT"}
+        with self._lock:
+            have = {r["name"] for r in self._conn.execute("PRAGMA table_info(visits)").fetchall()}
+            for col, typ in want.items():
+                if col not in have:
+                    self._conn.execute(f"ALTER TABLE visits ADD COLUMN {col} {typ}")
+            self._conn.commit()
 
     # ---------------------------------------------------------------- 迁移
     def _migrate_legacy_json(self) -> None:
@@ -222,6 +243,78 @@ class Store:
                     "INSERT INTO events(vid,ts,kind,detail) VALUES(?,?,?,?)",
                     (vid, now, "hit", path[:120]))
             self._conn.commit()
+
+    # --------------------------------------------- 匿名真人归并（签名 + 指纹）
+    def touch_identity(self, vid: str, fp: dict, ip_hint_value: str = "",
+                       ua: str = "") -> Dict:
+        """登记设备号 + 指纹：能归并就归并到同一个人，归并不了就新开一个人。
+
+        返回 {person, matched, compat, devices}，前端不需要关心细节。
+        """
+        from . import identity
+        f = identity.fp_of(fp)
+        fh = identity.fp_hash(f)
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            row = self._conn.execute("SELECT person FROM visits WHERE vid=?", (vid,)).fetchone()
+            person = (row["person"] if row else "") or ""
+            matched, score = False, 0.0
+            if not person and fh:
+                cand = self._conn.execute(
+                    "SELECT person,fp FROM persons ORDER BY last_seen DESC LIMIT 400").fetchall()
+                for r in cand:
+                    try:
+                        other = json.loads(r["fp"] or "{}")
+                    except (TypeError, ValueError):
+                        other = {}
+                    s = identity.compat(f, other)
+                    if s > score:
+                        score, best = s, r["person"]
+                        if s >= identity.MATCH_THRESHOLD:
+                            person, matched = best, True
+            if not person:
+                person = identity.person_of(fh or vid)
+            self._conn.execute(
+                "INSERT OR IGNORE INTO visits(vid,first_seen,last_seen,hits,ua,label) "
+                "VALUES(?,?,?,0,?,?)", (vid, now, now, ua[:120], ""))
+            self._conn.execute(
+                "UPDATE visits SET person=?, fp_hash=?, ip_hint=?, trust=?, last_seen=? WHERE vid=?",
+                (person, fh, ip_hint_value[:16], "sig", now, vid))
+            agg = self._conn.execute(
+                "SELECT COUNT(*) v, COALESCE(SUM(hits),0) h FROM visits WHERE person=?",
+                (person,)).fetchone()
+            ex = self._conn.execute("SELECT person FROM persons WHERE person=?", (person,)).fetchone()
+            payload = (json.dumps(f, ensure_ascii=False), fh, ip_hint_value[:16], now,
+                       agg["v"], agg["h"])
+            if ex:
+                self._conn.execute(
+                    "UPDATE persons SET fp=?, fp_hash=?, ip_hint=?, last_seen=?, vids=?, hits=? "
+                    "WHERE person=?", payload + (person,))
+            else:
+                self._conn.execute(
+                    "INSERT INTO persons(person,fp,fp_hash,ip_hint,first_seen,last_seen,vids,hits) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (person, payload[0], payload[1], payload[2], now, payload[3],
+                     payload[4], payload[5]))
+            self._conn.commit()
+        return {"person": person, "matched": matched, "compat": round(score, 3),
+                "devices": agg["v"] if person else 0}
+
+    def identity_stats(self) -> Dict:
+        with self._lock:
+            q = self._conn.execute
+            persons = q("SELECT COUNT(*) c FROM persons").fetchone()["c"]
+            devices = q("SELECT COUNT(*) c FROM visits WHERE vid<>'anon'").fetchone()["c"]
+            merged = q("SELECT COUNT(*) c FROM persons WHERE vids>1").fetchone()["c"]
+            sig = q("SELECT COUNT(*) c FROM visits WHERE trust='sig' AND vid<>'anon'").fetchone()["c"]
+            legacy = q("SELECT COUNT(*) c FROM visits "
+                       "WHERE COALESCE(trust,'')<>'sig' AND vid<>'anon'").fetchone()["c"]
+            net = q("SELECT COUNT(DISTINCT ip_hint) c FROM visits "
+                    "WHERE COALESCE(ip_hint,'')<>'' AND vid<>'anon'").fetchone()["c"]
+            tamper = q("SELECT COUNT(*) c FROM events WHERE kind='id_tamper'").fetchone()["c"]
+        return {"persons": persons, "devices": devices, "merged": merged,
+                "signed": sig, "legacy": legacy, "networks": net, "tamper": tamper,
+                "per_person": round(devices / persons, 2) if persons else 0}
 
     def log_event(self, vid: str, kind: str, detail: str = "") -> None:
         with self._lock:
@@ -370,8 +463,13 @@ class Store:
             ct = q("SELECT COUNT(*) c, COALESCE(SUM(adds),0) s FROM contributions").fetchone()
             cvis = q("SELECT COUNT(DISTINCT vid) c FROM contribution_visitors").fetchone()["c"]
             span = q("SELECT MIN(ts) a, MAX(ts) b FROM events").fetchone()
+        ids = self.identity_stats()
         return {
             "visitors": visitors, "events_total": ev_total,
+            "persons": ids["persons"], "devices": ids["devices"],
+            "per_person": ids["per_person"], "merged": ids["merged"],
+            "signed": ids["signed"], "legacy": ids["legacy"],
+            "networks": ids["networks"], "tamper": ids["tamper"],
             "events": [{"kind": r["kind"], "n": r["c"]} for r in by_kind],
             "daily": [dict(r) for r in daily], "active_7d": active7,
             "recent": [dict(r) for r in recent],
@@ -396,7 +494,10 @@ class Store:
             co = q("SELECT url,host,category,adds,visitors,first_seen,last_seen FROM contributions "
                    "ORDER BY adds DESC LIMIT ?", (limit,)).fetchall()
             src = q("SELECT url,category,enabled FROM sources ORDER BY category,url").fetchall()
+            ps = q("SELECT person,fp_hash,ip_hint,first_seen,last_seen,vids,hits FROM persons "
+                   "ORDER BY last_seen DESC LIMIT ?", (limit,)).fetchall()
         return {"events": [dict(r) for r in ev], "visits": [dict(r) for r in vs],
+                "persons": [dict(r) for r in ps],
                 "todos": [dict(r) for r in td], "blocks": [dict(r) for r in bl],
                 "contributions": [dict(r) for r in co], "sources": [dict(r) for r in src]}
 

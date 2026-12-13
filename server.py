@@ -24,7 +24,7 @@ from anlangen.engine import Engine
 from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
-from anlangen import llm, vision, impact
+from anlangen import llm, vision, impact, identity
 
 # 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
 PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8766))
@@ -148,9 +148,28 @@ def _run_real_job(jid, days, use_pro, kw, tdata):
 
 
 def _visitor(req) -> str:
-    """匿名设备号：前端首次打开生成并存在 localStorage，随请求头带来。"""
-    v = (req.headers.get("X-Anlangen-Visitor") or "").strip()
-    return v[:32] if v else "anon"
+    """匿名设备号：服务端签发、前端存 localStorage，随请求头或 cookie 带来。
+
+    验签通过的才算「已验证设备」；老的无签名 ID 仍接受，但会在首次登记时
+    升级成签名令牌（看板把两者分开计数，不混）。
+    """
+    raw = (req.headers.get("X-Anlangen-Visitor") or "").strip()
+    if not raw:
+        raw = _cookie(req, "anl_vid")
+    if not raw:
+        return "anon"
+    v = identity.verify(raw)
+    if v:
+        return v[:32]
+    return raw[:32] if raw.startswith("v-") else "anon"
+
+
+def _cookie(req, name: str) -> str:
+    for part in (req.headers.get("Cookie") or "").split(";"):
+        k, _, val = part.strip().partition("=")
+        if k == name:
+            return val.strip()
+    return ""
 
 
 # ---- 站主看板的门禁 ------------------------------------------------------
@@ -270,8 +289,8 @@ class Handler(BaseHTTPRequestHandler):
     def _download(self, filename: str, body: str, ctype: str):
         self._send(200, body, ctype, {"Content-Disposition": f'attachment; filename="{filename}"'})
 
-    def _json(self, obj, code: int = 200):
-        self._send(code, json.dumps(obj, ensure_ascii=False))
+    def _json(self, obj, code: int = 200, extra: dict | None = None):
+        self._send(code, json.dumps(obj, ensure_ascii=False), extra=extra)
 
     def _body(self) -> dict:
         try:
@@ -330,6 +349,11 @@ class Handler(BaseHTTPRequestHandler):
             if fmt == "md":
                 self._download(f"impact-{stamp}.md", impact.markdown(ov),
                                "text/markdown; charset=utf-8")
+            elif fmt == "html":
+                # 离线展示版：单文件、样式内嵌，双击就能给人看，不依赖服务器
+                self._download(f"anlangen-impact-{stamp}.html",
+                               impact.html_report(ov, store.tables()),
+                               "text/html; charset=utf-8")
             elif fmt == "csv":
                 rows = ["kind,count"] + [f"{r['kind']},{r['n']}" for r in st["events"]]
                 self._download(f"events-{stamp}.csv", "\n".join(rows),
@@ -660,6 +684,34 @@ class Handler(BaseHTTPRequestHandler):
                     cur[k] = max(0, min(600, body[k]))
             store.put_kv("assumptions", cur)
             self._json({"ok": True, "assumptions": cur})
+            return
+        if path == "/api/identity":
+            # 领一张签名身份卡：设备号由服务端签，指纹用于跨设备号认出同一个人。
+            # 这里同时是「唯一真实性」的来源：改一位签名就验不过，记一次 id_tamper。
+            raw = ((self.headers.get("X-Anlangen-Visitor") or "").strip()
+                   or str(body.get("vid") or "").strip()
+                   or _cookie(self, "anl_vid"))
+            vid = identity.verify(raw)
+            if not vid and raw:
+                if raw.startswith("v1."):
+                    store.log_event("anon", "id_tamper", raw[:40])
+                elif raw.startswith("v-"):
+                    vid = raw[:32]            # 老的无签名 ID：接受并升级
+            fresh = not vid
+            if fresh:
+                vid = identity.new_vid()
+            got = store.touch_identity(vid, body.get("fp") or {},
+                                       identity.ip_hint(self.client_address[0]),
+                                       self.headers.get("User-Agent") or "")
+            tok = identity.sign(vid)
+            store.log_event(vid, "identity",
+                            f"new={int(fresh)}|merge={int(got['matched'])}|"
+                            f"compat={got['compat']}|dev={got['devices']}")
+            self._json({"vid": tok, "person": got["person"], "matched": got["matched"],
+                        "compat": got["compat"], "devices": got["devices"],
+                        "verified": True, "fresh": fresh},
+                       extra={"Set-Cookie": f"anl_vid={tok}; Path=/; Max-Age=31536000; "
+                                           "SameSite=Lax"})
             return
         if path == "/api/profile/infer":
             text = body.get("text", "")

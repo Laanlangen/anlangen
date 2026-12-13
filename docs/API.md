@@ -56,8 +56,9 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/crowd` | 众包热度（匿名汇总） |
 | GET | `/api/usage` | 匿名使用概况 |
 | GET | `/admin` | 站主看板（令牌门禁） |
-| GET | `/api/admin/overview?token=` | 实测指标 + 效率估算 |
-| GET | `/api/admin/export?token=&fmt=json\|md\|csv` | 完整导出 |
+| POST | `/api/identity` | 领签名身份卡 `{vid?, fp}`；同指纹跨设备号归并为同一个 `person` |
+| GET | `/api/admin/overview?token=` | 实测指标 + 身份连续性 + 效率估算 |
+| GET | `/api/admin/export?token=&fmt=json\|md\|csv\|html` | 完整导出（html 为单文件离线报告） |
 | POST | `/api/admin/assumptions?token=` | 修改效率估算口径 |
 
 站主令牌：环境变量 `ANLANGEN_ADMIN_TOKEN`，未设置时首次启动生成到 `data/admin_token.txt`。

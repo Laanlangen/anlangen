@@ -28,7 +28,9 @@ function render(ov) {
     + '　最近 ' + (m.last_seen || '—') + '　数据源：本机 SQLite';
 
   $('#cards').innerHTML =
-      card('独立使用者', m.visitors, '按设备号去重，不含 IP')
+      card('独立真人', m.persons, '指纹归并后的真人数量')
+    + card('已验证设备', m.signed, '服务端签名令牌')
+    + card('一人多设备', m.merged, '换浏览器/清缓存仍归一人')
     + card('近 7 天活跃', m.active_7d, '有操作记录的设备')
     + card('采集任务', m.runs, '按文档限速真实执行')
     + card('提炼情报', m.intel, '最近一轮结果')
@@ -61,6 +63,18 @@ function render(ov) {
     $('#aNote').textContent = r.ok ? '已保存' : (r.error || '失败');
     load();
   });
+
+  $('#ident').innerHTML = '<table class="tbl">'
+    + '<tr><th>项</th><th>值</th><th>含义</th></tr>'
+    + '<tr><td>独立真人</td><td>' + m.persons + '</td><td>清缓存/换浏览器后仍归为同一人</td></tr>'
+    + '<tr><td>设备号</td><td>' + m.devices + '</td><td>人均 ' + m.per_person + ' 个</td></tr>'
+    + '<tr><td>签名验证</td><td>' + m.signed + ' / ' + m.devices + '</td><td>未签名老记录 ' + m.legacy + ' 条</td></tr>'
+    + '<tr><td>归并人数</td><td>' + m.merged + '</td><td>同一个人用过多个设备号</td></tr>'
+    + '<tr><td>出口网络</td><td>' + m.networks + '</td><td>IP 只存单向哈希，不可还原</td></tr>'
+    + '<tr><td>篡改尝试</td><td>' + m.tamper + '</td><td>签名校验失败的请求次数</td></tr>'
+    + '</table>'
+    + '<p class="note">设备号由服务端签名，改一位就验不过；同一个人换设备时用弱指纹（canvas/时区/语言/屏幕/平台）重新归并。'
+    + '我们只证明「有一个真实浏览器在使用」，不指认是谁，也不存 IP 原文。</p>';
 
   const daily = ov.daily || [];
   const max = Math.max(1, ...daily.map(d => d.e || 0));
@@ -101,6 +115,7 @@ $('#btnEnter').addEventListener('click', () => {
   load();
 });
 $('#token').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnEnter').click(); });
+$('#btnExpHtml').addEventListener('click', () => download('html'));
 $('#btnExpMd').addEventListener('click', () => download('md'));
 $('#btnExpJson').addEventListener('click', () => download('json'));
 $('#btnExpCsv').addEventListener('click', () => download('csv'));
