@@ -117,7 +117,17 @@ class Engine:
         real_time=True：按文档严格限速（每站 2-8 秒），用于真实采集；
         progress(done, total, url)：可选进度回调，供后台任务上报。
         """
-        sources = [s for s in self.store.get_sources() if s.enabled]
+        # 演示模式：只跑内置样例页，绝不碰用户真实信源。
+        # 否则库里有几百个站时「演示采集」会去真抓，变慢甚至被卡死。
+        if self.offline and self._demo_pages:
+            sources = []
+            for url, page in self._demo_pages.items():
+                src = Source(url=url, category=page.get("category", "校内"))
+                src.orientation = "offline"
+                src.enabled = True
+                sources.append(src)
+        else:
+            sources = [s for s in self.store.get_sources() if s.enabled]
         template = template or (self.store.get_templates() or [Template.internship()])[0]
         kws = keywords or template.keywords
 

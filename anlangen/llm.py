@@ -46,9 +46,6 @@ PRESETS: Dict[str, Dict[str, str]] = {
                   "label": "本地 Ollama（不联网、不花钱）"},
 }
 
-# 运行时配置落盘位置：不进仓库（.gitignore），只在本机/本实例生效
-CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                           "data", "llm_config.json")
 
 SYSTEM_PROMPT = (
     "你是检索词扩展器。用户不是在公网搜索，而是在【他自己圈定的一批网站】里找东西。\n"
@@ -66,44 +63,18 @@ _cache: Dict[str, List[str]] = {}
 _CACHE_MAX = 64
 
 
-def _file_cfg() -> Dict[str, str]:
-    try:
-        with open(CONFIG_PATH, encoding="utf-8") as f:
-            d = json.load(f)
-        return {k: str(d.get(k) or "") for k in ("provider", "key", "base", "model")}
-    except Exception:
-        return {}
-
-
-def save_config(provider: str = "", key: str = "", base: str = "", model: str = "") -> Dict[str, str]:
-    """把配置写进 data/llm_config.json（不进仓库）。空值不会覆盖已有值。"""
-    d = _file_cfg()
-    provider = (provider or "").strip().lower()
-    if provider:
-        d["provider"] = provider
-    if key:
-        d["key"] = key.strip()
-    if base:
-        d["base"] = base.strip().rstrip("/")
-    if model:
-        d["model"] = model.strip()
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(d, f, ensure_ascii=False, indent=1)
-    _cache.clear()
-    return d
-
-
 def _cfg() -> Dict[str, str]:
-    f = _file_cfg()
-    provider = ((os.environ.get("ANLANGEN_LLM_PROVIDER") or f.get("provider") or "")
-                .strip().lower())
+    """服务端只认环境变量，**从不落盘、也从不接受网页写入** —— 见 README 的零消耗说明。
+
+    ANLANGEN_LLM_KEY / ANLANGEN_LLM_PROVIDER / ANLANGEN_LLM_BASE / ANLANGEN_LLM_MODEL
+    """
+    provider = (os.environ.get("ANLANGEN_LLM_PROVIDER") or "").strip().lower()
     preset = PRESETS.get(provider, {})
     return {
-        "key": (os.environ.get("ANLANGEN_LLM_KEY") or f.get("key") or "").strip(),
-        "base": (os.environ.get("ANLANGEN_LLM_BASE") or f.get("base") or preset.get("base")
+        "key": (os.environ.get("ANLANGEN_LLM_KEY") or "").strip(),
+        "base": (os.environ.get("ANLANGEN_LLM_BASE") or preset.get("base")
                  or PRESETS["deepseek"]["base"]).rstrip("/"),
-        "model": (os.environ.get("ANLANGEN_LLM_MODEL") or f.get("model") or preset.get("model")
+        "model": (os.environ.get("ANLANGEN_LLM_MODEL") or preset.get("model")
                   or PRESETS["deepseek"]["model"]).strip(),
         "provider": provider or "deepseek",
     }
@@ -122,36 +93,8 @@ def status() -> Dict[str, object]:
         "key_tail": ("…" + c["key"][-4:]) if c["key"] else "",
         "providers": [{"id": k, "label": v.get("label", k), "model": v.get("model", "")}
                       for k, v in PRESETS.items()],
+        "byok_only": True,   # 服务端不存 Key：网页里的 Key 只留在使用者自己的浏览器
     }
-
-
-def _post(url: str, payload: dict, headers: dict, timeout: float) -> dict:
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
-
-
-def _parse_keywords(text: str) -> List[str]:
-    """模型偶尔会裹一层解释或代码块，这里尽量把数组抠出来。"""
-    t = text.strip()
-    if "```" in t:
-        t = t.split("```")[1] if len(t.split("```")) > 1 else t
-        t = t.replace("json", "", 1).strip()
-    start, end = t.find("["), t.rfind("]")
-    if start != -1 and end > start:
-        t = t[start:end + 1]
-    try:
-        arr = json.loads(t)
-        if isinstance(arr, list):
-            out = [str(x).strip().strip('"') for x in arr if str(x).strip()]
-            return [w for w in out if 1 < len(w) <= 12]
-    except Exception:
-        pass
-    # 兜底：按行/逗号切
-    raw = t.replace("[", " ").replace("]", " ").replace('"', " ")
-    parts = [p.strip() for p in raw.replace("\n", ",").replace("，", ",").replace(" ", ",").split(",")]
-    return [p for p in parts if 1 < len(p) <= 12][:16]
 
 
 def _cfg_with(override: Optional[Dict[str, str]] = None) -> Dict[str, str]:

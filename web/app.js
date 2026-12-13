@@ -3,8 +3,16 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
+function visitorId() {
+  let v = localStorage.getItem('anlangen.vid');
+  if (!v) {
+    v = 'v-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+    localStorage.setItem('anlangen.vid', v);
+  }
+  return v;
+}
 async function api(path, opts = {}) {
-  const headers = {'Content-Type':'application/json'};
+  const headers = {'Content-Type':'application/json', 'X-Anlangen-Visitor': visitorId()};
   // BYOK：模型调用带上浏览器本地保存的 Key（服务端不存，只有你自己付费）
   const bk = myKey();
   if (bk && path === '/api/expand') {
@@ -38,6 +46,8 @@ async function showTab(name) {
   if (tab.dataset.tab === 'sources') await loadSources();
   if (tab.dataset.tab === 'mirror') await loadTopology();
   if (tab.dataset.tab === 'report') await loadReport();
+  if (tab.dataset.tab === 'crowd') await loadCrowd();
+  if (tab.dataset.tab === 'plan') await loadPlan();
   if (tab.dataset.tab === 'audit') await loadAudit();
 }
 $$('.tab').forEach(tab => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
@@ -142,34 +152,160 @@ $('#btnDemo').addEventListener('click', async () => {
   finally { btn.disabled = false; }
 });
 $('#btnRun').addEventListener('click', async () => {
-  const btn = $('#btnRun'); btn.disabled = true; status('真实采集启动');
-  $('#progress').hidden = false;
-  $('#progFill').style.width = '0%'; $('#progText').textContent = '启动中…';
+  const btn = $('#btnRun');
+  const body = runBody();
+  body.label = ($('#jobLabel').value || '').trim() || ('任务 ' + (($('#tpl').value || '采集')));
+  btn.disabled = true; status('启动中');
   try {
-    const started = await api('/api/run/async', {method:'POST', body:runBody()});
-    if (!started.started) { status(started.error || '启动失败'); btn.disabled = false; return; }
-    pollProgress();
-  } catch (e) { status('启动出错'); btn.disabled = false; }
+    const started = await api('/api/run/async', {method:'POST', body});
+    if (!started.started) { status(started.error || '启动失败'); return; }
+    status('已启动「' + started.label + '」');
+    await pollTasks();
+  } catch (e) { status('启动出错'); }
+  finally { btn.disabled = false; }
 });
-async function pollProgress() {
-  try {
-    const s = await api('/api/run/status');
-    if (s.total) {
-      const pct = Math.round(s.done / s.total * 100);
-      $('#progFill').style.width = pct + '%';
-      $('#progText').textContent = '已访问 ' + s.done + '/' + s.total + ' 站' + (s.url ? ' · ' + s.url : '');
-    }
-    if (s.error) { status('采集出错：' + s.error); $('#btnRun').disabled = false; return; }
-    if (s.running) { status('真实采集中 · ' + s.done + '/' + s.total); setTimeout(pollProgress, 1500); return; }
-    if (s.finished) {
-      const r = await api('/api/latest');
-      render(r); status('真实采集完成 · ' + (r.intel || []).length + ' 条');
-      $('#btnRun').disabled = false; $('#progText').textContent = '完成';
-      return;
-    }
-    setTimeout(pollProgress, 1500);
-  } catch (e) { status('进度查询出错'); $('#btnRun').disabled = false; }
+
+/* 任务列表：多个领域并行，各自一条进度 */
+let TASK_TIMER = null;
+async function pollTasks() {
+  clearTimeout(TASK_TIMER);
+  let s;
+  try { s = await api('/api/run/status'); } catch (e) { TASK_TIMER = setTimeout(pollTasks, 3000); return; }
+  const tasks = s.tasks || [];
+  if (!tasks.length) {
+    $('#taskList').innerHTML = '<p class="empty">还没有任务。填一个领域名，点「真实采集」就开始。</p>';
+    $('#taskNote').textContent = '可同时开多个领域';
+    return;
+  }
+  const runningN = tasks.filter(t => t.running).length;
+  $('#taskNote').textContent = runningN + ' 个进行中 · 最多并行 ' + (s.max_parallel || 3) + ' 个';
+  $('#taskList').innerHTML = tasks.map(t => {
+    const pct = t.total ? Math.round(t.done / t.total * 100) : (t.running ? 2 : 100);
+    const state = t.running ? '采集中' : (t.error ? '中断' : (t.finished ? '完成' : '已停止'));
+    return '<div class="task-card' + (t.running ? ' on' : '') + '">'
+      + '<div class="task-line"><b>' + esc(t.label) + '</b>'
+      + '<span class="task-meta">' + esc(state) + ' · 访问 ' + t.done + '/' + (t.total || '?')
+      + ' 站 · 命中 ' + (t.intel || 0) + ' 条' + (t.started ? ' · ' + esc(t.started) + ' 起' : '') + '</span>'
+      + (t.running ? '<button class="mini stop" data-id="' + esc(t.id) + '">停止</button>' : '')
+      + '</div>'
+      + '<div class="task-bar"><i style="width:' + pct + '%"></i></div>'
+      + (t.url ? '<div class="task-url">当前：' + esc(t.url) + '</div>' : '')
+      + (t.error ? '<div class="task-err">' + esc(t.error) + '</div>' : '')
+      + '</div>';
+  }).join('');
+  $$('#taskList .stop').forEach(b => b.addEventListener('click', async () => {
+    await api('/api/tasks/stop', {method:'POST', body:{id: b.dataset.id}});
+    pollTasks();
+  }));
+  if (runningN) TASK_TIMER = setTimeout(pollTasks, 2000);
+  else {
+    // 全部结束后把最新一次结果铺到下面
+    try { const r = await api('/api/latest'); if (r && r.intel) render(r); } catch (e) {}
+  }
 }
+$('#btnTaskClear').addEventListener('click', async () => {
+  await api('/api/tasks/clear', {method:'POST', body:{}});
+  pollTasks();
+});
+
+/* ---------------- 众包热度 ---------------- */
+async function loadCrowd() {
+  const d = await api('/api/crowd');
+  const st = d.stats || {};
+  $('#crowdSites').textContent = st.sites || 0;
+  $('#crowdAdds').textContent = st.adds || 0;
+  $('#crowdVisitors').textContent = st.visitors || 0;
+  const items = d.items || [];
+  try {
+    const u = await api('/api/usage');
+    const ev = (u.events || []).map(e => e.kind + ' ' + e.n).join(' · ') || '暂无动作';
+    const day = (u.daily || [])[0];
+    $('#crowdList').insertAdjacentHTML('beforebegin',
+      '<p class="note">使用统计：共 ' + (u.visitors || 0) + ' 个设备访问过；'
+      + (day ? '今天 ' + day.v + ' 个设备 / ' + day.e + ' 次操作；' : '')
+      + '动作：' + esc(ev) + '</p>');
+  } catch (e) {}
+  $('#crowdList').innerHTML = items.map((x, i) =>
+    '<div class="site-item"><div class="site-main"><b>' + (i + 1) + '. ' + esc(x.host || x.url) + '</b>'
+    + '<span class="site-url">' + esc(x.url) + '</span>'
+    + '<div class="site-desc">' + esc(x.category || '未分类') + '　首次 ' + esc((x.first_seen || '').slice(0, 10))
+    + '　最近 ' + esc((x.last_seen || '').slice(0, 10)) + '</div></div>'
+    + '<div class="site-side"><span class="site-cat">' + (x.adds || 0) + ' 次添加</span>'
+    + ((x.visitors || 1) > 1 ? '<span class="site-cat">' + x.visitors + ' 人</span>' : '')
+    + '</div></div>'
+  ).join('') || '<p class="empty">还没有用户添加过新站点。等朋友用起来，这里就会长出来。</p>';
+}
+
+/* ---------------- 日程：时间段网格 + 待办 ---------------- */
+let PLAN = { blocks: [], todos: [] };
+async function loadPlan() {
+  const d = await api('/api/calendar');
+  PLAN = { blocks: d.blocks || [], todos: d.todos || [] };
+  renderPlan();
+}
+function renderPlan() {
+  const W = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  const hours = Array.from({length: 15}, (_, i) => i + 7);   // 07:00 – 21:00
+  let html = '<div class="pg-row pg-head"><div class="pg-cell pg-hour"></div>'
+    + W.map(w => '<div class="pg-cell pg-day">' + w + '</div>').join('') + '</div>';
+  hours.forEach(h => {
+    html += '<div class="pg-row"><div class="pg-cell pg-hour">' + h + ':00</div>';
+    for (let d = 1; d <= 7; d++) {
+      const bs = PLAN.blocks.filter(b => b.weekday === d && h >= b.start_hour && h < b.end_hour);
+      const first = bs.length && h === bs[0].start_hour;
+      html += '<div class="pg-cell pg-slot' + (bs.length ? ' on' : '') + '">'
+        + (bs.length ? (first ? '<span class="pg-tag" data-id="' + bs[0].id + '" title="点击删除">'
+            + esc(bs[0].label || '时间段') + '</span>' : '') : '')
+        + '</div>';
+    }
+    html += '</div>';
+  });
+  $('#planGrid').innerHTML = html;
+  $$('#planGrid .pg-tag').forEach(t => t.addEventListener('click', async () => {
+    await api('/api/calendar', {method:'POST', body:{op:'del_block', id:+t.dataset.id}});
+    await loadPlan();
+  }));
+  const todos = PLAN.todos || [];
+  $('#todoList').innerHTML = todos.map(t =>
+    '<div class="list-item' + (t.done ? ' done' : '') + '">'
+    + '<label class="pick"><input type="checkbox" class="todoChk" data-id="' + t.id + '"' + (t.done ? ' checked' : '') + '></label>'
+    + '<div><div>' + esc(t.text) + '</div><div class="m">' + esc(t.date) + '</div></div>'
+    + '<button class="todoDel" data-id="' + t.id + '">删</button></div>'
+  ).join('') || '<p class="empty">今天还没有待办。</p>';
+  $$('.todoChk').forEach(c => c.addEventListener('change', async () => {
+    await api('/api/calendar', {method:'POST', body:{op:'toggle_todo', id:+c.dataset.id, done:c.checked}});
+    await loadPlan();
+  }));
+  $$('.todoDel').forEach(b => b.addEventListener('click', async () => {
+    await api('/api/calendar', {method:'POST', body:{op:'del_todo', id:+b.dataset.id}});
+    await loadPlan();
+  }));
+}
+(function initPlanForm() {
+  const st = $('#planStart'), en = $('#planEnd');
+  if (!st) return;
+  for (let h = 6; h <= 22; h++) {
+    st.insertAdjacentHTML('beforeend', '<option value="' + h + '"' + (h === 9 ? ' selected' : '') + '>' + h + ':00</option>');
+    en.insertAdjacentHTML('beforeend', '<option value="' + h + '"' + (h === 11 ? ' selected' : '') + '>' + h + ':00</option>');
+  }
+  $('#todoDate').value = new Date().toISOString().slice(0, 10);
+})();
+$('#btnAddBlock').addEventListener('click', async () => {
+  const wd = +$('#planWeekday').value, sh = +$('#planStart').value, eh = +$('#planEnd').value;
+  if (eh <= sh) { $('#planNote').textContent = '结束要晚于开始'; return; }
+  await api('/api/calendar', {method:'POST',
+    body:{op:'add_block', weekday:wd, start_hour:sh, end_hour:eh, label:$('#planLabel').value.trim()}});
+  $('#planLabel').value = ''; $('#planNote').textContent = '已加入';
+  await loadPlan();
+});
+$('#btnAddTodo').addEventListener('click', async () => {
+  const text = ($('#todoText').value || '').trim();
+  if (!text) return;
+  await api('/api/calendar', {method:'POST',
+    body:{op:'add_todo', text, date: $('#todoDate').value || undefined}});
+  $('#todoText').value = '';
+  await loadPlan();
+});
 
 function render(r) {
   let h = '';
@@ -223,7 +359,9 @@ function renderSites() {
     const url = link
       ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.url) + '</a>'
       : esc(s.url);
-    return '<div class="site-item' + (dead ? ' site-dead' : '') + '"><div class="site-main"><b>' + name + '</b>'
+    return '<div class="site-item' + (dead ? ' site-dead' : '') + '">' + (ex ? '' :
+      '<label class="pick"><input type="checkbox" class="sitePick" value="' + esc(s.url) + '"></label>')
+      + '<div class="site-main"><b>' + name + '</b>'
       + '<span class="site-url">' + url + '</span>'
       + '<div class="site-desc">' + esc(s.desc || s.use || '') + '</div></div>'
       + '<div class="site-side"><span class="site-cat">' + esc(s.cat) + '</span>'
@@ -234,6 +372,17 @@ function renderSites() {
 $('#siteSearch').addEventListener('input', renderSites);
 $('#siteCat').addEventListener('change', renderSites);
 if ($('#siteNet')) $('#siteNet').addEventListener('change', renderSites);
+$('#btnImportPicked').addEventListener('click', async () => {
+  const urls = $$('.sitePick').filter(c => c.checked).map(c => c.value);
+  if (!urls.length) { status('先勾选网站'); return; }
+  const btn = $('#btnImportPicked'); btn.disabled = true; status('导入中');
+  try {
+    const d = await api('/api/sites/import', {method:'POST', body:{urls}});
+    status('已导入 ' + d.added + ' 个');
+    $('#siteNote').textContent = '已导入 ' + d.added + ' 个（选中 ' + urls.length + ' 个）';
+  } catch (e) { status('导入失败'); }
+  finally { btn.disabled = false; }
+});
 $('#btnImportAll').addEventListener('click', async () => {
   const btn = $('#btnImportAll'); btn.disabled = true; status('导入中');
   try {
@@ -257,15 +406,30 @@ $('#btnAdd').addEventListener('click', async () => {
 
 async function loadSources() {
   const d = await api('/api/sources');
-  $('#srcCount').textContent = (d.sources || []).length;
-  $('#srcList').innerHTML = (d.sources || []).map(s =>
-    '<div class="list-item"><div><div>' + esc(s.url) + '</div><div class="m">' + esc(s.category) + '　' + esc(s.orientation) + '</div></div><button data-u="' + esc(s.url) + '">移除</button></div>'
+  const list = d.sources || [];
+  $('#srcCount').textContent = list.length;
+  const onN = list.filter(s => s.enabled !== false).length;
+  $('#srcBulkNote').textContent = '已启用 ' + onN + ' / ' + list.length;
+  $('#srcList').innerHTML = list.map(s =>
+    '<div class="list-item"><label class="pick"><input type="checkbox" class="srcPick" value="' + esc(s.url) + '"></label>'
+    + '<div><div>' + esc(s.url) + '</div><div class="m">' + esc(s.category) + '　' + esc(s.orientation)
+    + (s.enabled === false ? '　已停用' : '') + '</div></div>'
+    + '<button data-u="' + esc(s.url) + '">移除</button></div>'
   ).join('') || '<p class="empty">无信源</p>';
   $$('#srcList button').forEach(b => b.addEventListener('click', async () => {
     await api('/api/sources?url=' + encodeURIComponent(b.dataset.u), {method:'DELETE'});
     await loadSources();
   }));
 }
+function srcPicked() { return $$('.srcPick').filter(c => c.checked).map(c => c.value); }
+$$('.bulkBtn').forEach(b => b.addEventListener('click', async () => {
+  const urls = srcPicked();
+  if (!urls.length) { status('先勾选信源'); return; }
+  if (b.dataset.op === 'delete' && !confirm('删除 ' + urls.length + ' 个信源？')) return;
+  await api('/api/sources/bulk', {method:'POST', body:{op: b.dataset.op, urls}});
+  status(b.dataset.op + ' ' + urls.length + ' 个');
+  await loadSources();
+}));
 
 async function loadReport() { const r = await api('/api/report'); $('#reportView').textContent = r.report || '暂无'; }
 async function loadAudit() {

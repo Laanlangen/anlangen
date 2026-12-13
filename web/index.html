@@ -44,6 +44,8 @@
   <button class="tab" data-tab="sites">网站库</button>
   <button class="tab" data-tab="sources">信源</button>
   <button class="tab" data-tab="mirror">镜像拓扑</button>
+  <button class="tab" data-tab="crowd">热度</button>
+  <button class="tab" data-tab="plan">日程</button>
   <button class="tab" data-tab="report">日报</button>
   <button class="tab" data-tab="audit">审计</button>
 </nav>
@@ -53,6 +55,7 @@
     <div class="row">
       <label><span>时间窗</span><select id="days"><option value="3">3 天</option><option value="5">5 天</option><option value="7" selected>1 周</option><option value="30">1 月</option></select></label>
       <label><span>模板</span><select id="tpl"></select></label>
+      <label><span>领域名（用于区分并行任务）</span><input id="jobLabel" placeholder="例：浙江实习 / 政策跟踪"></label>
       <label><span>关键词（可选）</span><input id="kw" placeholder="空格分隔"></label>
     </div>
     <div class="row" style="margin-top:14px">
@@ -79,10 +82,12 @@
       </div>
       <p class="note" style="margin-top:8px">不填 Key 也能用：扩展关键词会走内置规则词表，结果是「词面扩展」而不是大模型理解；采集本身从不调用模型，永远零消耗。</p>
     </details>
-    <div id="progress" class="progress" hidden>
-      <div class="prog-bar"><div class="prog-fill" id="progFill"></div></div>
-      <div class="prog-text" id="progText">准备中…</div>
+    <div class="task-head">
+      <span class="task-title">采集任务</span>
+      <span class="note" id="taskNote">可同时开多个领域</span>
+      <button class="mini" id="btnTaskClear">清空已结束</button>
     </div>
+    <div id="taskList" class="task-list"><p class="empty">还没有任务。填一个领域名，点「真实采集」就开始。</p></div>
     <div id="result" style="margin-top:26px"></div>
   </section>
 
@@ -98,6 +103,7 @@
     </div>
     <div class="actions">
       <button class="primary" id="btnImportAll">全部导入为信源</button>
+      <button id="btnImportPicked">导入选中</button>
       <span class="note" id="siteNote">收录 0 个网站</span>
     </div>
     <div id="siteList"></div>
@@ -109,7 +115,12 @@
       <label><span>类别</span><select id="srcCat"><option>校内</option><option>公司内</option><option>国内</option><option>国际</option><option>自定义</option></select></label>
     </div>
     <div class="actions"><button id="btnAdd">添加</button><span class="note" id="probeNote"></span></div>
-    <p class="note" style="margin-top:22px">已圈定 <span class="count" id="srcCount">0</span> 个网站</p>
+    <p class="note" style="margin-top:22px">已圈定 <span class="count" id="srcCount">0</span> 个网站　<span id="srcBulkNote"></span></p>
+    <div class="actions" style="margin-bottom:6px">
+      <button class="mini bulkBtn" data-op="enable">批量启用</button>
+      <button class="mini bulkBtn" data-op="disable">批量停用</button>
+      <button class="mini bulkBtn" data-op="delete">批量删除</button>
+    </div>
     <div id="srcList"></div>
   </section>
 
@@ -137,6 +148,38 @@
       <span><i class="lg lg-off"></i>库内未圈定</span>
     </div>
     <p class="note" style="margin-top:14px">每个点是一个网站，外环扇区是分类，点旁缩写字是它的“朝向”——rss / map（sitemap）/ rend（动态渲染）/ auth（需登录）。圈定后按球式反弹逐站访问，不是并发轰站。悬停看上次抓取与限速间隔。</p>
+  </section>
+
+  <section class="panel" id="panel-crowd">
+    <div class="crowd-head">
+      <div><span class="count" id="crowdSites">0</span><span class="count-label">个被用户添加过的站</span></div>
+      <div><span class="count" id="crowdAdds">0</span><span class="count-label">次添加</span></div>
+      <div><span class="count" id="crowdVisitors">0</span><span class="count-label">个访客参与</span></div>
+    </div>
+    <p class="note">这里只显示匿名汇总：谁在什么时间加了什么，个体视角看不到；站主可把高热度站点并入公共网站库。</p>
+    <div id="crowdList"></div>
+  </section>
+
+  <section class="panel" id="panel-plan">
+    <div class="row">
+      <label><span>星期</span><select id="planWeekday">
+        <option value="1">周一</option><option value="2">周二</option><option value="3">周三</option>
+        <option value="4">周四</option><option value="5">周五</option><option value="6">周六</option>
+        <option value="7">周日</option></select></label>
+      <label><span>起始小时</span><select id="planStart"></select></label>
+      <label><span>结束小时</span><select id="planEnd"></select></label>
+      <label class="wide"><span>这段时间做什么</span><input id="planLabel" placeholder="例：采集实习信息 / 写报告"></label>
+    </div>
+    <div class="actions"><button class="primary" id="btnAddBlock">加入时间段</button>
+      <span class="note" id="planNote"></span></div>
+    <div id="planGrid" class="plan-grid"></div>
+    <div class="task-head" style="margin-top:30px">
+      <span class="task-title">待办</span>
+      <input id="todoText" placeholder="今天要做什么" style="max-width:340px">
+      <input id="todoDate" type="date" style="max-width:150px">
+      <button class="mini" id="btnAddTodo">添加</button>
+    </div>
+    <div id="todoList"></div>
   </section>
 
   <section class="panel" id="panel-report">

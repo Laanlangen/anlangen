@@ -36,6 +36,52 @@ CREATE TABLE IF NOT EXISTS kv (
     v TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sources_category ON sources(category);
+CREATE TABLE IF NOT EXISTS contributions (
+    url        TEXT PRIMARY KEY,
+    host       TEXT,
+    category   TEXT,
+    adds       INTEGER DEFAULT 0,
+    visitors   INTEGER DEFAULT 0,
+    first_seen TEXT,
+    last_seen  TEXT,
+    note       TEXT,
+    merged     INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS visits (
+    vid        TEXT PRIMARY KEY,
+    first_seen TEXT,
+    last_seen  TEXT,
+    hits       INTEGER DEFAULT 0,
+    ua         TEXT,
+    label      TEXT
+);
+CREATE TABLE IF NOT EXISTS events (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    vid    TEXT,
+    ts     TEXT,
+    kind   TEXT,
+    detail TEXT
+);
+CREATE TABLE IF NOT EXISTS schedule_blocks (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    weekday    INTEGER NOT NULL,
+    start_hour INTEGER NOT NULL,
+    end_hour   INTEGER NOT NULL,
+    label      TEXT,
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS todos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    date       TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    done       INTEGER DEFAULT 0,
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS contribution_visitors (
+    url TEXT NOT NULL,
+    vid TEXT NOT NULL,
+    PRIMARY KEY (url, vid)
+);
 """
 
 
@@ -109,6 +155,162 @@ class Store:
             cur = self._conn.execute("DELETE FROM sources WHERE url=?", (url,))
             self._conn.commit()
             return cur.rowcount > 0
+
+    # --------------------------------------------------- 批量操作（圈定信源）
+    def bulk(self, op: str, urls: List[str]) -> Dict[str, int]:
+        """op = enable / disable / delete。返回受影响条数。"""
+        if not urls:
+            return {"affected": 0}
+        marks = ",".join("?" * len(urls))
+        with self._lock:
+            if op == "delete":
+                cur = self._conn.execute(f"DELETE FROM sources WHERE url IN ({marks})", urls)
+            else:
+                enabled = 1 if op == "enable" else 0
+                cur = self._conn.execute(
+                    f"UPDATE sources SET enabled=?, updated_at=? WHERE url IN ({marks})",
+                    [enabled, datetime.now().isoformat(timespec="seconds")] + list(urls))
+            self._conn.commit()
+            return {"affected": cur.rowcount}
+
+    # ------------------------------------------- 众包：用户添加网址的热度统计
+    def record_contribution(self, url: str, category: str = "", visitor: str = "") -> None:
+        """记录一条「用户把某站加入了信源」。只存匿名计数，不存身份信息。"""
+        from urllib.parse import urlparse
+        host = urlparse(url).netloc.lower()
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            row = self._conn.execute("SELECT adds FROM contributions WHERE url=?", (url,)).fetchone()
+            if row is None:
+                self._conn.execute(
+                    "INSERT INTO contributions(url,host,category,adds,first_seen,last_seen) "
+                    "VALUES(?,?,?,1,?,?)", (url, host, category, now, now))
+            else:
+                self._conn.execute(
+                    "UPDATE contributions SET adds=adds+1, last_seen=? WHERE url=?", (now, url))
+            if visitor:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO contribution_visitors(url,vid) VALUES(?,?)", (url, visitor))
+                n = self._conn.execute(
+                    "SELECT COUNT(*) AS c FROM contribution_visitors WHERE url=?", (url,)).fetchone()["c"]
+                self._conn.execute("UPDATE contributions SET visitors=? WHERE url=?", (n, url))
+            self._conn.commit()
+
+    def contributions(self, limit: int = 200) -> List[Dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT url,host,category,adds,visitors,first_seen,last_seen,merged "
+                "FROM contributions ORDER BY visits_sort DESC LIMIT ?".replace(
+                    "visits_sort", "(visitors*3+adds)"), (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    # --------------------------------------------- 访问登记与动作流水
+    def touch_visit(self, vid: str, ua: str = "", path: str = "") -> None:
+        """记录一次访问：只存匿名设备号、UA、路径，不存 IP、不存内容。"""
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            row = self._conn.execute("SELECT hits FROM visits WHERE vid=?", (vid,)).fetchone()
+            if row is None:
+                self._conn.execute(
+                    "INSERT INTO visits(vid,first_seen,last_seen,hits,ua,label) VALUES(?,?,?,1,?,?)",
+                    (vid, now, now, ua[:120], ""))
+            else:
+                self._conn.execute(
+                    "UPDATE visits SET hits=hits+1, last_seen=? WHERE vid=?", (now, vid))
+            if path:
+                self._conn.execute(
+                    "INSERT INTO events(vid,ts,kind,detail) VALUES(?,?,?,?)",
+                    (vid, now, "hit", path[:120]))
+            self._conn.commit()
+
+    def log_event(self, vid: str, kind: str, detail: str = "") -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO events(vid,ts,kind,detail) VALUES(?,?,?,?)",
+                (vid, datetime.now().isoformat(timespec="seconds"), kind[:40], detail[:200]))
+            self._conn.commit()
+
+    def usage(self, days: int = 7) -> Dict:
+        """站主视角的使用统计：多少人来过、谁在用、做了些什么动作。"""
+        with self._lock:
+            visits = self._conn.execute(
+                "SELECT vid,first_seen,last_seen,hits,ua,label FROM visits "
+                "ORDER BY last_seen DESC LIMIT 200").fetchall()
+            n_visits = self._conn.execute("SELECT COUNT(*) c FROM visits").fetchone()["c"]
+            ev = self._conn.execute(
+                "SELECT kind, COUNT(*) c FROM events GROUP BY kind ORDER BY c DESC").fetchall()
+            daily = self._conn.execute(
+                "SELECT substr(ts,1,10) d, COUNT(DISTINCT vid) v, COUNT(*) e FROM events "
+                "GROUP BY d ORDER BY d DESC LIMIT ?", (days,)).fetchall()
+            recent = self._conn.execute(
+                "SELECT vid,ts,kind,detail FROM events ORDER BY id DESC LIMIT 60").fetchall()
+        return {"visitors": n_visits,
+                "visits": [dict(r) for r in visits],
+                "events": [{"kind": r["kind"], "n": r["c"]} for r in ev],
+                "daily": [dict(r) for r in daily],
+                "recent": [dict(r) for r in recent]}
+
+    # --------------------------------------------- 时间段日历 / 每日待办
+    def get_blocks(self) -> List[Dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id,weekday,start_hour,end_hour,label FROM schedule_blocks "
+                "ORDER BY weekday,start_hour").fetchall()
+        return [dict(r) for r in rows]
+
+    def put_block(self, weekday: int, start_hour: int, end_hour: int, label: str = "") -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO schedule_blocks(weekday,start_hour,end_hour,label,created_at) "
+                "VALUES(?,?,?,?,?)",
+                (int(weekday), int(start_hour), int(end_hour), label,
+                 datetime.now().isoformat(timespec="seconds")))
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def del_block(self, bid: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM schedule_blocks WHERE id=?", (int(bid),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def get_todos(self, date: str = "") -> List[Dict]:
+        with self._lock:
+            if date:
+                rows = self._conn.execute(
+                    "SELECT id,date,text,done FROM todos WHERE date=? ORDER BY done,id",
+                    (date,)).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT id,date,text,done FROM todos ORDER BY date DESC, done, id").fetchall()
+        return [dict(r) for r in rows]
+
+    def put_todo(self, date: str, text: str) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO todos(date,text,done,created_at) VALUES(?,?,0,?)",
+                (date, text, datetime.now().isoformat(timespec="seconds")))
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def toggle_todo(self, tid: int, done: bool) -> bool:
+        with self._lock:
+            cur = self._conn.execute("UPDATE todos SET done=? WHERE id=?",
+                                     (1 if done else 0, int(tid)))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def del_todo(self, tid: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM todos WHERE id=?", (int(tid),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def contribution_stats(self) -> Dict:
+        with self._lock:
+            t = self._conn.execute("SELECT COUNT(*) c, SUM(adds) s FROM contributions").fetchone()
+            v = self._conn.execute("SELECT COUNT(DISTINCT vid) c FROM contribution_visitors").fetchone()
+        return {"sites": t["c"] or 0, "adds": t["s"] or 0, "visitors": v["c"] or 0}
 
     def get_source(self, url: str) -> Optional[Source]:
         with self._lock:

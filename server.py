@@ -32,10 +32,33 @@ WEB = os.path.join(ROOT, "web")
 
 store = Store()
 
-# 后台真实采集任务：真限速跑全站，进度通过 /api/run/status 查询
-_job = {"running": False, "done": 0, "total": 0, "url": "", "error": "",
-        "result": None, "mode": "real", "started": ""}
-_job_lock = threading.Lock()
+# 后台真实采集：允许多个「领域任务」并行，各自有独立进度
+_jobs = {}                                   # id -> job
+_jobs_lock = threading.Lock()
+_MAX_PARALLEL = int(os.environ.get("ANLANGEN_MAX_PARALLEL") or 3)
+_job_seq = [0]
+
+
+def _new_job(label: str, days: int, mode: str = "real") -> str:
+    _job_seq[0] += 1
+    jid = f"j{_job_seq[0]}"
+    with _jobs_lock:
+        _jobs[jid] = {
+            "id": jid, "label": label or "未命名", "days": days, "mode": mode,
+            "running": True, "done": 0, "total": 0, "url": "", "error": "",
+            "result": None, "started": datetime.now().strftime("%H:%M:%S"),
+            "fetched": 0, "kept": 0,
+        }
+    return jid
+
+
+def _job_view(j: dict) -> dict:
+    n = len((j.get("result") or {}).get("intel", []) or [])
+    return {"id": j["id"], "label": j["label"], "mode": j["mode"],
+            "running": j["running"], "done": j["done"], "total": j["total"],
+            "url": j["url"], "error": j["error"], "started": j["started"],
+            "finished": not j["running"] and j["result"] is not None,
+            "intel": n}
 
 # ---- 模型调用的花钱防护 --------------------------------------------------
 # 分享链接是给朋友的：一次 /api/expand 会在你的账号上消耗 token。
@@ -85,30 +108,55 @@ def _build_template(tdata):
     return Template.from_dict(tdata)
 
 
-def _run_real_job(days, use_pro, kw, tdata):
-    """后台线程：按文档真限速采集整条主链。"""
-    global _job
+def _run_real_job(jid, days, use_pro, kw, tdata):
+    """后台线程：按文档真限速采集整条主链（每个领域一个线程，互不阻塞）。"""
     try:
         engine = Engine(store=store, use_pro=use_pro, offline=False)
+
         def progress(done, total, url):
-            with _job_lock:
-                _job["done"] = done
-                _job["total"] = total
-                _job["url"] = url
+            with _jobs_lock:
+                j = _jobs.get(jid)
+                if j:
+                    j["done"] = done
+                    j["total"] = total
+                    j["url"] = url
+
         result = engine.run(days=days, template=_build_template(tdata),
                             keywords=kw, real_time=True, progress=progress)
-        with open(os.path.join(ROOT, "data", "latest_result.json"), "w", encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False)
-        with _job_lock:
-            _job["result"] = result
-            _job["done"] = _job["total"]
+        with _jobs_lock:
+            j = _jobs.get(jid) or {}
+            j["result"] = result
+            j["done"] = j.get("total") or j.get("done")
+            j["fetched"] = result.get("sources_visited", j.get("total") or 0)
+            j["kept"] = len(result.get("intel", []) or [])
+        try:
+            with open(os.path.join(ROOT, "data", "latest_result.json"), "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False)
+        except Exception:
+            pass
     except Exception as e:
-        with _job_lock:
-            _job["error"] = str(e)
+        with _jobs_lock:
+            j = _jobs.get(jid)
+            if j:
+                j["error"] = str(e)
     finally:
-        with _job_lock:
-            _job["running"] = False
+        with _jobs_lock:
+            j = _jobs.get(jid)
+            if j:
+                j["running"] = False
 
+
+def _visitor(req) -> str:
+    """匿名设备号：前端首次打开生成并存在 localStorage，随请求头带来。"""
+    v = (req.headers.get("X-Anlangen-Visitor") or "").strip()
+    return v[:32] if v else "anon"
+
+
+def _log_hit(req, path: str):
+    try:
+        store.touch_visit(_visitor(req), req.headers.get("User-Agent") or "", path)
+    except Exception:
+        pass
 
 def _norm_url(u: str) -> str:
     """裸域名补 https://，已是完整 URL 的原样返回。"""
@@ -185,6 +233,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         qs = parse_qs(urlparse(self.path).query)
+        _log_hit(self, path)
 
         if path in ("/", "/index.html"):
             try:
@@ -202,11 +251,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/sources":
             self._json({"sources": [s.to_dict() for s in store.get_sources()]})
             return
+        if path == "/api/usage":
+            # 站主视角：多少人来过、各自做了什么（匿名设备号，不含 IP 与内容）
+            self._json(store.usage())
+            return
+        if path == "/api/crowd":
+            qs = parse_qs(urlparse(self.path).query)
+            limit = int((qs.get("limit") or ["120"])[0])
+            self._json({"stats": store.contribution_stats(),
+                        "items": store.contributions(limit)})
+            return
+        if path == "/api/calendar":
+            self._json({"blocks": store.get_blocks(), "todos": store.get_todos()})
+            return
         if path == "/api/llm/status":
             st = llm.status()
-            owner = os.environ.get("ANLANGEN_OWNER_TOKEN") or ""
             st.update({
-                "can_config": _is_local(self.client_address[0]) or bool(owner),
+
                 "daily_cap": _LLM_DAILY_CAP,
                 "ip_cap": _LLM_IP_CAP,
                 "used_today": _llm_usage["total"],
@@ -238,14 +299,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(_load_site_library())
             return
         if path == "/api/run/status":
-            with _job_lock:
-                self._json({
-                    "running": _job["running"], "done": _job["done"],
-                    "total": _job["total"], "url": _job["url"],
-                    "error": _job["error"], "mode": _job["mode"],
-                    "started": _job["started"],
-                    "finished": bool(_job["result"] is not None and not _job["running"]),
-                })
+            with _jobs_lock:
+                views = [_job_view(j) for j in _jobs.values()]
+            self._json({"running": any(v["running"] for v in views),
+                        "max_parallel": _MAX_PARALLEL, "tasks": views})
             return
         if path == "/api/latest":
             rp = os.path.join(ROOT, "data", "latest_result.json")
@@ -267,6 +324,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlparse(self.path).path
         body = self._body()
+        _log_hit(self, "POST " + path)
 
         if path == "/api/sites/import":
             # 批量把网站库条目导入为信源；不做网络探测（避免无网环境误禁用）
@@ -287,6 +345,7 @@ class Handler(BaseHTTPRequestHandler):
                 src.enabled = True
                 store.put_source(src)
                 added += 1
+            store.log_event(_visitor(self), "import_sites", f"added={added}")
             store.audit({"event": "import_sites", "added": added,
                          "skipped_excluded": len(exclude),
                          "skipped_unreachable": len(offline)})
@@ -307,24 +366,65 @@ class Handler(BaseHTTPRequestHandler):
             src = Source(url=url, category=body.get("category", "自定义"))
             engine = Engine(store=store)
             info = engine.add_source(src)
+            # 众包：记录「有人把这个站加进了信源」，只存匿名计数，不存身份
+            try:
+                store.record_contribution(_norm_url(src.url), src.category,
+                                          visitor=(self.headers.get("X-Anlangen-Visitor") or "")[:32])
+                store.log_event(_visitor(self), "add_source", _norm_url(src.url))
+            except Exception:
+                pass
             self._json(info)
             return
+        if path == "/api/sources/bulk":
+            # 批量圈定：enable / disable / delete，一次处理选中的多个站
+            op = (body.get("op") or "").strip()
+            urls = body.get("urls") or []
+            if op not in ("enable", "disable", "delete") or not urls:
+                self._json({"error": "op 需为 enable/disable/delete 且 urls 非空"}, 400)
+                return
+            r = store.bulk(op, urls)
+            store.audit({"event": "sources_bulk", "op": op, "n": len(urls),
+                         "affected": r["affected"]})
+            self._json({"ok": True, "op": op, "affected": r["affected"],
+                        "total_sources": store.count_sources()})
+            return
+
         if path == "/api/run/async":
-            # 真实采集：后台按文档真限速跑全站，立即返回，前端轮询 /api/run/status
-            with _job_lock:
-                if _job["running"]:
-                    self._json({"started": False, "error": "已有采集任务在运行"})
+            # 真实采集：每个「领域」一个独立后台任务，允许并行（默认上限 3 个）
+            with _jobs_lock:
+                running = sum(1 for j in _jobs.values() if j["running"])
+                if running >= _MAX_PARALLEL:
+                    self._json({"started": False,
+                                "error": f"并行任务已达上限 {_MAX_PARALLEL} 个，等一个跑完再开"})
                     return
-                _job.update({"running": True, "done": 0, "total": 0, "url": "",
-                             "error": "", "result": None, "mode": "real",
-                             "started": datetime.now().isoformat()})
             days = int(body.get("days", 7))
             use_pro = bool(body.get("use_pro", False))
             kw = body.get("keywords") or None
             tdata = body.get("template")
+            label = (body.get("label") or (tdata or {}).get("name") or "未命名").strip()
+            jid = _new_job(label, days)
+            store.log_event(_visitor(self), "run_start", f"{label}|{days}d")
             threading.Thread(target=_run_real_job,
-                             args=(days, use_pro, kw, tdata), daemon=True).start()
-            self._json({"started": True, "mode": "real"})
+                             args=(jid, days, use_pro, kw, tdata), daemon=True).start()
+            self._json({"started": True, "mode": "real", "id": jid, "label": label,
+                        "max_parallel": _MAX_PARALLEL})
+            return
+        if path == "/api/tasks/stop":
+            jid = (body.get("id") or "").strip()
+            with _jobs_lock:
+                j = _jobs.get(jid)
+                if not j:
+                    self._json({"ok": False, "error": "任务不存在"}, 404)
+                    return
+                j["running"] = False
+                j["error"] = j.get("error") or "已手动停止（已抓到的部分保留）"
+            self._json({"ok": True, "id": jid})
+            return
+        if path == "/api/tasks/clear":
+            with _jobs_lock:
+                for jid in [k for k, v in _jobs.items() if not v["running"]]:
+                    _jobs.pop(jid, None)
+            self._json({"ok": True, "tasks": [_job_view(j) for j in _jobs.values()]})
             return
         if path == "/api/run":
             # 演示采集：内置样例页，秒级出结果，用于展示全链路
@@ -343,33 +443,34 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self._json(result)
             return
-        if path == "/api/llm/config":
-            # 运行时配置模型：填 key 即可用，不必重新部署（配置只落在 data/llm_config.json）
-            # 安全闸：线上实例默认**拒绝**写入 key —— 否则拿到分享链接的任何人
-            # 都能把你的 key 配上去，然后不断调用花你的钱。
-            owner = os.environ.get("ANLANGEN_OWNER_TOKEN") or ""
-            if not _is_local(self.client_address[0]):
-                token = self.headers.get("X-Anlangen-Owner") or ""
-                if not owner or token != owner:
-                    self._json({"error": "线上实例不接受远程写入模型密钥。"
-                                         "请在本机配置（或在部署环境设置 ANLANGEN_LLM_KEY）。",
-                                "can_config": False}, 403)
+        if path == "/api/calendar":
+            # 时间段日历 + 待办：一个入口做增删改，避免接口碎片化
+            op = (body.get("op") or "").strip()
+            if op == "add_block":
+                bid = store.put_block(int(body.get("weekday", 1)), int(body.get("start_hour", 9)),
+                                      int(body.get("end_hour", 11)), (body.get("label") or "")
+                                      .strip()[:40])
+                self._json({"ok": True, "id": bid, "blocks": store.get_blocks()})
+            elif op == "del_block":
+                self._json({"ok": store.del_block(int(body.get("id", 0))),
+                            "blocks": store.get_blocks()})
+            elif op == "add_todo":
+                txt = (body.get("text") or "").strip()
+                if not txt:
+                    self._json({"error": "text 必填"}, 400)
                     return
-            provider = (body.get("provider") or "").strip()
-            key = (body.get("key") or "").strip()
-            model = (body.get("model") or "").strip()
-            if not provider and not key and not model:
-                self._json({"error": "provider / key / model 至少给一个"}, 400)
-                return
-            if provider and provider not in llm.PRESETS:
-                self._json({"error": f"未知 provider：{provider}",
-                            "providers": list(llm.PRESETS)}, 400)
-                return
-            llm.save_config(provider=provider, key=key, model=model)
-            st = llm.status()
-            store.audit({"event": "llm_config", "provider": st["provider"],
-                         "model": st["model"], "key_tail": st["key_tail"]})
-            self._json(st)
+                date = (body.get("date") or datetime.now().date().isoformat()).strip()
+                tid = store.put_todo(date, txt[:200])
+                self._json({"ok": True, "id": tid, "todos": store.get_todos()})
+            elif op == "toggle_todo":
+                self._json({"ok": store.toggle_todo(int(body.get("id", 0)),
+                                                   bool(body.get("done"))),
+                            "todos": store.get_todos()})
+            elif op == "del_todo":
+                self._json({"ok": store.del_todo(int(body.get("id", 0))),
+                            "todos": store.get_todos()})
+            else:
+                self._json({"error": "op 需为 add_block/del_block/add_todo/toggle_todo/del_todo"}, 400)
             return
         if path == "/api/expand":
             # 反客为主：把一句自然语言需求扩成「在圈定信源里该找什么」的词表
