@@ -108,10 +108,24 @@ def _load_site_library() -> dict:
                 "use": s.get("use", ""),
                 "compliance": s.get("compliance", "ok"),
             })
+    # 可达性快照：数据里是「境内直连实测」的结果，标出来避免点到空白页
+    hp = os.path.join(ROOT, "data", "site_health.json")
+    reachable, checked = {}, ""
+    if os.path.exists(hp):
+        try:
+            h = json.load(open(hp, encoding="utf-8"))
+            reachable = h.get("reachable", {})
+            checked = h.get("checked_at", "")
+        except Exception:
+            reachable = {}
+    for s in sites:
+        bare = s["url"].split("://", 1)[-1].rstrip("/")
+        s["net_ok"] = reachable.get(s["url"], reachable.get(bare))
     cats = {}
     for s in sites:
         cats[s["cat"]] = cats.get(s["cat"], 0) + 1
-    return {"sites": sites, "total": len(sites), "categories": cats}
+    return {"sites": sites, "total": len(sites), "categories": cats,
+            "health_checked_at": checked}
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -98,6 +98,8 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
 .site-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0}
 .site-cat{font-size:10px;color:var(--ink-2);border:1px solid var(--line);border-radius:2px;padding:2px 6px}
 .site-ex{font-size:10px;color:var(--alert)}
+.site-dead-tag{font-size:10px;color:var(--ink-2);border:1px dashed var(--line);border-radius:2px;padding:2px 6px}
+.site-dead b,.site-dead .site-url{opacity:.55}
 
 /* 日报/审计 */
 pre.report{background:var(--paper-2);border:1px solid var(--line);border-radius:3px;padding:18px;font-family:var(--font);font-size:12px;line-height:1.8;white-space:pre-wrap;word-break:break-word;max-height:560px;overflow:auto}

@@ -9,6 +9,7 @@ env/
 # 运行时数据（保留样例，忽略真实采集数据）
 data/*.json
 !data/demo_sources.json
+!data/site_health.json
 data/*.db
 data/*.db-wal
 data/*.db-shm

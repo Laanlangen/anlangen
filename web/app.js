@@ -154,15 +154,20 @@ function renderSites() {
   $('#siteNote').textContent = '显示 ' + list.length + ' / 收录 ' + SITE_LIB.length + ' 个网站';
   $('#siteList').innerHTML = list.map(s => {
     const ex = s.compliance === 'exclude';
-    const name = ex ? esc(s.name)
-      : '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.name) + '</a>';
-    const url = ex ? esc(s.url)
-      : '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.url) + '</a>';
-    return '<div class="site-item"><div class="site-main"><b>' + name + '</b>'
+    const dead = s.net_ok === false;              // 实测直连不可达（多为境外站）
+    const link = !ex && !dead;
+    const name = link
+      ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.name) + '</a>'
+      : esc(s.name);
+    const url = link
+      ? '<a href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(s.url) + '</a>'
+      : esc(s.url);
+    return '<div class="site-item' + (dead ? ' site-dead' : '') + '"><div class="site-main"><b>' + name + '</b>'
       + '<span class="site-url">' + url + '</span>'
       + '<div class="site-desc">' + esc(s.desc || s.use || '') + '</div></div>'
       + '<div class="site-side"><span class="site-cat">' + esc(s.cat) + '</span>'
-      + (ex ? '<span class="site-ex">合规排除</span>' : '') + '</div></div>';
+      + (ex ? '<span class="site-ex">合规排除</span>' : '')
+      + (dead ? '<span class="site-dead-tag">直连不可达</span>' : '') + '</div></div>';
   }).join('') || '<p class="empty">无匹配网站</p>';
 }
 $('#siteSearch').addEventListener('input', renderSites);
