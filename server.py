@@ -233,8 +233,13 @@ class Handler(BaseHTTPRequestHandler):
             lib = _load_site_library()
             exclude = {s["url"] for s in lib["sites"] if s["compliance"] == "exclude"}
             wanted = body.get("urls")
+            include_offline = bool(body.get("include_unreachable"))
             picked = [s for s in lib["sites"]
                       if s["url"] not in exclude and (wanted is None or s["url"] in wanted)]
+            # 直连不可达的站（多为境外）默认不进信源：否则每轮采集都要在它们身上空等超时
+            offline = [s for s in picked if s.get("net_ok") is False]
+            if not include_offline:
+                picked = [s for s in picked if s.get("net_ok") is not False]
             added = 0
             for s in picked:
                 src = Source(url=s["url"], category=s["cat"])
@@ -243,9 +248,11 @@ class Handler(BaseHTTPRequestHandler):
                 store.put_source(src)
                 added += 1
             store.audit({"event": "import_sites", "added": added,
-                         "skipped_excluded": len(exclude)})
+                         "skipped_excluded": len(exclude),
+                         "skipped_unreachable": len(offline)})
             self._json({"added": added, "total_sources": len(store.get_sources()),
-                        "skipped_excluded": len(exclude)})
+                        "skipped_excluded": len(exclude),
+                        "skipped_unreachable": 0 if include_offline else len(offline)})
             return
         if path == "/api/probe":
             url = body.get("url", "")

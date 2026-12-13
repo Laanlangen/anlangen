@@ -148,10 +148,15 @@ async function loadSites() {
 function renderSites() {
   const q = ($('#siteSearch').value || '').trim().toLowerCase();
   const cat = $('#siteCat').value;
+  const net = $('#siteNet') ? $('#siteNet').value : '';
   const list = SITE_LIB.filter(s =>
     (!cat || s.cat === cat) &&
+    (!net || (net === 'ok' ? s.net_ok === true : s.net_ok === false)) &&
     (!q || (s.name + s.url + (s.desc||'') + (s.use||'')).toLowerCase().includes(q)));
-  $('#siteNote').textContent = '显示 ' + list.length + ' / 收录 ' + SITE_LIB.length + ' 个网站';
+  const okN = SITE_LIB.filter(s => s.net_ok === true).length;
+  const pxN = SITE_LIB.filter(s => s.net_ok === false).length;
+  $('#siteNote').textContent = '显示 ' + list.length + ' / 收录 ' + SITE_LIB.length
+    + ' 个网站（直连可用 ' + okN + ' · 需代理 ' + pxN + '）';
   $('#siteList').innerHTML = list.map(s => {
     const ex = s.compliance === 'exclude';
     const dead = s.net_ok === false;              // 实测直连不可达（多为境外站）
@@ -172,12 +177,15 @@ function renderSites() {
 }
 $('#siteSearch').addEventListener('input', renderSites);
 $('#siteCat').addEventListener('change', renderSites);
+if ($('#siteNet')) $('#siteNet').addEventListener('change', renderSites);
 $('#btnImportAll').addEventListener('click', async () => {
   const btn = $('#btnImportAll'); btn.disabled = true; status('导入中');
   try {
     const d = await api('/api/sites/import', {method:'POST', body:{}});
     status('已导入 ' + d.added + ' 个');
-    $('#siteNote').textContent = '已导入 ' + d.added + ' 个 · 信源共 ' + d.total_sources + ' 个' + (d.skipped_excluded ? ' · 跳过盗版站 ' + d.skipped_excluded + ' 个' : '');
+    $('#siteNote').textContent = '已导入 ' + d.added + ' 个 · 信源共 ' + d.total_sources + ' 个'
+      + (d.skipped_unreachable ? ' · 跳过直连不可达 ' + d.skipped_unreachable + ' 个' : '')
+      + (d.skipped_excluded ? ' · 跳过盗版站 ' + d.skipped_excluded + ' 个' : '');
   } catch (e) { status('导入失败'); }
   finally { btn.disabled = false; }
 });
