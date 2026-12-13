@@ -12,6 +12,8 @@ data/*.json
 !data/site_health.json
 data/llm_config.json
 data/admin_token.txt
+data/*.html
+data/id_secret.txt
 data/*.db
 data/*.db-wal
 data/*.db-shm

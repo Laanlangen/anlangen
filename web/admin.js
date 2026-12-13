@@ -24,8 +24,9 @@ function render(ov) {
   const m = ov.measured, e = ov.estimate, a = e.assumptions, p = e.parts_minutes;
   $('#gate').hidden = true;
   $('#main').hidden = false;
-  $('#gen').textContent = '生成时间 ' + ov.generated_at + '　首次记录 ' + (m.first_seen || '—')
-    + '　最近 ' + (m.last_seen || '—') + '　数据源：本机 SQLite';
+  $('#gen').textContent = '● 实时（每 30 秒自动刷新）　生成时间 ' + ov.generated_at
+    + '　首次记录 ' + (m.first_seen || '—') + '　最近 ' + (m.last_seen || '—')
+    + '　数据源：本机 SQLite';
 
   $('#cards').innerHTML =
       card('独立真人', m.persons, '指纹归并后的真人数量')
@@ -97,11 +98,23 @@ function render(ov) {
     + '</table>';
 }
 
-async function load() {
+async function load(silent) {
   const ov = await j(q());
   if (ov.error) { localStorage.removeItem(LS); TOKEN = ''; $('#gate').hidden = false; $('#main').hidden = true;
     $('#gateNote').textContent = ov.error; return; }
   render(ov);
+  if (!silent) startLive();
+}
+
+let LIVE = null;
+function startLive() {
+  if (LIVE) return;
+  // 演示时开着页面就自己在动：每 30 秒拉一次真实数据，不用手点刷新
+  LIVE = setInterval(() => {
+    if (document.querySelector('#estBox input:focus')) return;   // 别打断正在改口径的人
+    if (document.hidden) return;
+    load(true);
+  }, 30000);
 }
 
 function download(fmt) {

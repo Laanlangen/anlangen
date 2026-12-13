@@ -303,9 +303,13 @@ class Store:
     def identity_stats(self) -> Dict:
         with self._lock:
             q = self._conn.execute
-            persons = q("SELECT COUNT(*) c FROM persons").fetchone()["c"]
-            devices = q("SELECT COUNT(*) c FROM visits WHERE vid<>'anon'").fetchone()["c"]
-            merged = q("SELECT COUNT(*) c FROM persons WHERE vids>1").fetchone()["c"]
+            persons = q("SELECT COUNT(DISTINCT person) c FROM visits "
+                        "WHERE COALESCE(person,'')<>''").fetchone()["c"]
+            devices = q("SELECT COUNT(*) c FROM visits "
+                        "WHERE COALESCE(person,'')<>'' AND vid<>'anon'").fetchone()["c"]
+            merged = q("SELECT COUNT(*) c FROM (SELECT person FROM visits "
+                       "WHERE COALESCE(person,'')<>'' AND vid<>'anon' "
+                       "GROUP BY person HAVING COUNT(*)>1)").fetchone()["c"]
             sig = q("SELECT COUNT(*) c FROM visits WHERE trust='sig' AND vid<>'anon'").fetchone()["c"]
             legacy = q("SELECT COUNT(*) c FROM visits "
                        "WHERE COALESCE(trust,'')<>'sig' AND vid<>'anon'").fetchone()["c"]
