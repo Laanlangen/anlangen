@@ -47,6 +47,7 @@
   <button class="tab" data-tab="crowd">热度</button>
   <button class="tab" data-tab="plan">日程</button>
   <button class="tab" data-tab="report">日报</button>
+  <button class="tab" data-tab="group">小组<span class="tab-dot" id="tabGroupDot" hidden></span></button>
   <button class="tab" data-tab="audit">审计</button>
 </nav>
 
@@ -247,6 +248,61 @@
     <pre class="report" id="reportView" hidden></pre>
   </section>
 
+  <section class="panel" id="panel-group">
+    <div id="groupEmpty" class="empty-state">
+      <b>还没有小组</b>
+      <p>一个人圈信源，全组看得到下达。组里能查「谁读了、谁没读、谁交了」，不用在群里刷「收到」。<br>建一个组，或让组里人把 7 位邀请码给你。</p>
+      <div class="row" style="margin-top:16px">
+        <label><span>小组名</span><input id="grpName" placeholder="例：LQA 术语组 / 外贸情报组"></label>
+        <label><span>邀请码</span><input id="grpCodeIn" placeholder="别人给你的 7 位码"></label>
+      </div>
+      <div class="actions" style="justify-content:center">
+        <button class="primary" id="btnGrpCreate">创建小组</button>
+        <button id="btnGrpJoin">用邀请码加入</button>
+      </div>
+      <span class="note" id="grpNote"></span>
+    </div>
+
+    <div id="groupMain" hidden>
+      <div class="grp-head">
+        <div>
+          <div class="grp-name" id="grpTitle">—</div>
+          <div class="note" id="grpMeta"></div>
+        </div>
+        <div class="grp-code">邀请码 <b id="grpCodeView">—</b>
+          <button class="mini" id="btnGrpCopy">复制</button></div>
+      </div>
+      <div class="grp-members" id="grpMembers"></div>
+
+      <div class="task-head">
+        <span class="task-title">下达与交付</span>
+        <span class="note" id="grpStat"></span>
+        <button class="mini" id="btnGrpDeliver">交付我的最新采集</button>
+      </div>
+      <div id="grpPosts"></div>
+
+      <div class="grp-compose">
+        <div class="row">
+          <label><span>类型</span><select id="grpKind">
+            <option value="note">留言</option>
+            <option value="task">任务下达</option>
+            <option value="doc">文档 / 链接下达</option>
+          </select></label>
+          <label><span>截止（可选）</span><input id="grpDue" type="date"></label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label class="wide"><span>标题</span><input id="grpTitleIn" placeholder="一句话说清要做什么"></label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label class="wide"><span>正文 / 直链</span><input id="grpBodyIn" placeholder="细节；文档下达就把直链贴这里"></label>
+        </div>
+        <div class="actions"><button class="primary" id="btnGrpPost">发出</button>
+          <span class="note" id="grpPostNote"></span></div>
+      </div>
+      <p class="note" style="margin-top:16px">组里只记三件事：下达发出、谁读过、谁确认或交了什么。不记你停留多久、点了哪里，也不碰私人聊天——这是它能进企业、又和微信群不一样的地方。</p>
+    </div>
+  </section>
+
   <section class="panel" id="panel-audit">
     <div id="auditView"></div>
   </section>
@@ -255,6 +311,7 @@
 <footer class="foot">
   <span>anlangen · 零依赖 · 合规优先</span>
   <a class="foot-link" href="/admin" title="需要站主令牌">站主看板（需令牌）</a>
+  <a class="foot-link" href="/console" title="管理者视角 · 需要令牌">管理者监控</a>
   <span class="barcode">||| ||| || ||| || | |||</span>
 </footer>
 </div>

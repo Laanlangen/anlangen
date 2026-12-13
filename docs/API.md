@@ -60,6 +60,14 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/admin/overview?token=` | 实测指标 + 身份连续性 + 效率估算 |
 | GET | `/api/admin/export?token=&fmt=json\|md\|csv\|html` | 完整导出（html 为单文件离线报告） |
 | POST | `/api/admin/assumptions?token=` | 修改效率估算口径 |
+| GET | `/console` | 管理者监控台（令牌门禁，管理视角，不含网站库/热度/日程） |
+| GET | `/api/console/overview?token=&days=` | 小组 × 成员 × 下达回执矩阵 + 使用概览 |
+| GET | `/api/group` | 我所在的小组：成员、下达、我的已读与待确认数 |
+| POST | `/api/group/create` | 建组 `{name, shown}` → `{gid, code}`（`code` 是 7 位邀请码） |
+| POST | `/api/group/join` | 邀请码入组 `{code, shown}` |
+| POST | `/api/group/post` | 发下达/留言 `{gid, kind, title, body, link, due}`，`kind`：`task`/`doc`/`note` |
+| POST | `/api/group/read` | 记已读 `{id}`；`{id, ack:true}` 同时记「确认收到」 |
+| POST | `/api/group/digest` | 把我最新一轮提炼作为 `digest` 交付到组里 `{gid, shown}` |
 
 站主令牌：环境变量 `ANLANGEN_ADMIN_TOKEN`，未设置时首次启动生成到 `data/admin_token.txt`。
 BYOK 头：`X-LLM-Key` / `X-LLM-Provider` / `X-LLM-Model`，服务端不落盘。
@@ -72,6 +80,15 @@ BYOK 头：`X-LLM-Key` / `X-LLM-Provider` / `X-LLM-Model`，服务端不落盘�
 - `/api/crowd`、`/api/usage`、`/api/admin/*` 需站主令牌；个体访问 `/api/crowd` 只拿到
   `{locked:true, mine:{sites,adds}}`
 - `/api/run/async` 在该 `owner` 没有可用信源时返回 `{started:false, need_sources:true}`
+
+### 小组与回执（管理者视角）
+
+- 小组是「一个人圈信源、全组看得到下达」的最小单元；一人目前只归一个组（先加入的那个）
+- 回执只统计**别人**：发起人自己那一格不算「已读」，所以 N 人组里一条下达的应读数是 N-1
+- 三种记录分开存：`group_posts`（下达/交付）、`group_reads.read_at`（打开过）、
+  `group_reads.ack_at`（点了确认）。不记停留时长、点击位置、屏幕内容
+- `/api/console/overview` 与 `/admin` 共用一把令牌（`ANLANGEN_ADMIN_TOKEN`）；
+  也接受 `?token=` 一次性链接，进页面后写进本机 localStorage
 
 启动：`python server.py`，默认 `http://127.0.0.1:8766`。
 

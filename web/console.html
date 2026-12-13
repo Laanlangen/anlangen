@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>anlangen · 管理者监控</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <div class="brand">anlangen<i>.</i> 管理者监控</div>
+    <div class="status"><span id="clock">—</span>
+      <a class="foot-link" href="/" style="margin-left:16px">← 用户端</a></div>
+  </header>
+</div>
+
+<div class="con-gate" id="gate">
+  <h1 style="font-family:var(--serif);font-size:24px;font-weight:400;margin:0 0 8px">管理者令牌</h1>
+  <p class="con-note">和站主看板同一把钥匙：启动日志里的那一行，或服务器 <code>data/admin_token.txt</code>；
+    云端部署用环境变量 <code>ANLANGEN_ADMIN_TOKEN</code>。只存这台设备的浏览器。</p>
+  <input id="token" type="password" placeholder="admin token" style="width:100%;margin:12px 0">
+  <button class="primary" id="btnEnter" style="width:100%">进入监控台</button>
+  <p class="con-note" id="gateNote" style="margin-top:8px"></p>
+</div>
+
+<div class="con-wrap" id="main" hidden>
+  <h1 style="font-family:var(--serif);font-size:28px;font-weight:400;margin:34px 0 2px">今天，团队在做什么</h1>
+  <p class="con-note" id="gen">加载中…</p>
+
+  <div class="con-kpi" id="kpi"></div>
+
+  <div class="con-h">成员 <span>谁在用 · 谁沉默 · 谁还没读</span></div>
+  <div id="members"></div>
+
+  <div class="con-h">下达回执 <span>每条下达 × 每个组员</span></div>
+  <p class="con-note" style="margin:0 0 4px">
+    <span class="pill ok">已确认</span> 读了并点了确认　
+    <span class="pill">已读</span> 打开过　
+    <span class="pill idle">未读</span> 一次都没打开
+  </p>
+  <div id="posts"></div>
+
+  <div class="con-h">使用概览 <span>来自 visits / events 实测，不是估算</span></div>
+  <div id="usage"></div>
+
+  <div class="con-h">边界 <span>这个页面看到什么、看不到什么</span></div>
+  <div style="border:1px solid var(--line);background:var(--paper-2);padding:16px 18px;font-size:12px;color:var(--ink-2);line-height:1.9">
+    看得到：谁加入了组、谁最近打开过、谁在读下达、谁确认了、谁交了什么、各自采了几轮、出了几条情报。<br>
+    看不到：私人聊天、浏览历史、键盘输入、屏幕内容、所在位置、私人设备上的任何东西。<br>
+    只记录「与工作产出有关的三件事」——下达、已读、交付。这不是员工监控，是把「我说过了」变成「这件事到哪一步了」。
+  </div>
+
+  <div class="con-h">导出</div>
+  <div class="actions">
+    <button class="mini" id="btnCsv">下达回执 CSV</button>
+    <button class="mini" id="btnJson">完整 JSON</button>
+    <button class="mini" id="btnAdmin">去站主看板（使用与效率）</button>
+  </div>
+</div>
+
+<script src="/console.js"></script>
+</body>
+</html>

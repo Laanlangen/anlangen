@@ -339,6 +339,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/admin.js":
             self._static("admin.js", "application/javascript; charset=utf-8")
             return
+        if path in ("/console", "/console.html"):
+            self._static("console.html", "text/html; charset=utf-8")
+            return
+        if path == "/console.js":
+            self._static("console.js", "application/javascript; charset=utf-8")
+            return
+        if path == "/api/console/overview":
+            if not _admin_ok(self, qs):
+                self._json({"error": "需要管理者令牌。见启动日志或 data/admin_token.txt"}, 403)
+                return
+            days = int((qs.get("days") or ["7"])[0])
+            ov = store.group_console(max(1, min(90, days)))
+            ov["usage"] = store.usage(days)
+            self._json(ov)
+            return
+        if path == "/api/group":
+            self._json(store.group_of(_owner(self)))
+            return
         if path == "/api/vision/providers":
             # 能「看图」的服务商：前端据此决定先试模型还是直接本地 OCR
             self._json({"providers": [{"id": k, "model": v, "label": vision.VISION_LABELS.get(k, k)}
@@ -464,6 +482,69 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         body = self._body()
         _log_hit(self, "POST " + path)
+
+        if path == "/api/group/create":
+            me = _owner(self)
+            if me == "anon":
+                self._json({"ok": False, "error": "先领一张身份卡再建组"}, 400)
+                return
+            got = store.group_create(body.get("name") or "我的小组", me,
+                                     body.get("shown") or "")
+            store.log_event(me, "group_create", got["gid"])
+            self._json({"ok": True, **got})
+            return
+        if path == "/api/group/join":
+            me = _owner(self)
+            if me == "anon":
+                self._json({"ok": False, "error": "先领一张身份卡再加入"}, 400)
+                return
+            got = store.group_join(body.get("code") or "", me, body.get("shown") or "")
+            if got.get("ok"):
+                store.log_event(me, "group_join", got["gid"])
+            self._json(got, 200 if got.get("ok") else 404)
+            return
+        if path == "/api/group/post":
+            me = _owner(self)
+            got = store.group_post(body.get("gid") or "", me,
+                                   body.get("shown") or "",
+                                   body.get("kind") or "note",
+                                   body.get("title") or "", body.get("body") or "",
+                                   body.get("link") or "", body.get("due") or "",
+                                   body.get("ref") or "")
+            if got.get("ok"):
+                store.log_event(me, "deliver" if body.get("kind") in ("digest", "doc") else "post",
+                                got["id"])
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/group/read":
+            me = _owner(self)
+            pid = int(body.get("id") or 0)
+            got = store.group_mark(pid, me, bool(body.get("ack")))
+            if got.get("ok") and body.get("ack"):
+                store.log_event(me, "ack", pid)
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/group/digest":
+            # 把自己的最新一份日报摘要贴成组内交付（只发摘要，不发全文）
+            me = _owner(self)
+            gid = body.get("gid") or ""
+            latest = store.get_kv("latest:" + me) or {}
+            intel = latest.get("intel") or []
+            lines = []
+            for it in intel[:6]:
+                t = it.get("title") or it.get("headline") or ""
+                if t:
+                    lines.append("· " + str(t)[:80])
+            if not lines:
+                self._json({"ok": False, "error": "你还没有采集结果，先跑一轮再交付"}, 400)
+                return
+            title = body.get("title") or ("第 " + str(len(intel)) + " 条情报 · 交付")
+            got = store.group_post(gid, me, body.get("shown") or "", "digest",
+                                   title, "\n".join(lines), "", "", "daily")
+            if got.get("ok"):
+                store.log_event(me, "deliver", got["id"])
+            self._json(got, 200 if got.get("ok") else 400)
+            return
 
         if path == "/api/sites/import":
             # 批量把网站库条目导入为信源；不做网络探测（避免无网环境误禁用）

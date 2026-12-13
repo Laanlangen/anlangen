@@ -92,6 +92,46 @@ CREATE TABLE IF NOT EXISTS persons (
     vids       INTEGER DEFAULT 0,
     hits       INTEGER DEFAULT 0
 );
+
+-- 小组：企业/课程里「一个人圈信源、全组看得到下达」的最小单元。
+-- 只存工作协作产生的记录（下达、交付、已读、确认），不存聊天内容之外的任何东西。
+CREATE TABLE IF NOT EXISTS groups (
+    gid        TEXT PRIMARY KEY,
+    name       TEXT,
+    code       TEXT UNIQUE,
+    owner      TEXT,
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS group_members (
+    gid       TEXT NOT NULL,
+    person    TEXT NOT NULL,
+    role      TEXT DEFAULT 'member',
+    shown     TEXT,
+    joined_at TEXT,
+    last_seen TEXT,
+    PRIMARY KEY (gid, person)
+);
+CREATE TABLE IF NOT EXISTS group_posts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    gid         TEXT NOT NULL,
+    ts          TEXT,
+    sender      TEXT,
+    sender_name TEXT,
+    kind        TEXT DEFAULT 'note',
+    title       TEXT,
+    body        TEXT,
+    link        TEXT,
+    due         TEXT,
+    ref         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_group_posts_gid ON group_posts(gid, id);
+CREATE TABLE IF NOT EXISTS group_reads (
+    post_id INTEGER NOT NULL,
+    person  TEXT NOT NULL,
+    read_at TEXT,
+    ack_at  TEXT,
+    PRIMARY KEY (post_id, person)
+);
 """
 
 
@@ -385,7 +425,7 @@ class Store:
         with self._lock:
             self._conn.execute(
                 "INSERT INTO events(vid,ts,kind,detail) VALUES(?,?,?,?)",
-                (vid, datetime.now().isoformat(timespec="seconds"), kind[:40], detail[:200]))
+                (vid, datetime.now().isoformat(timespec="seconds"), kind[:40], str(detail)[:200]))
             self._conn.commit()
 
     def usage(self, days: int = 7) -> Dict:
@@ -553,6 +593,237 @@ class Store:
 
     def put_kv(self, k: str, v) -> None:
         self._kv_put(k, v)
+
+    # ---------------------------------------------------------------- 小组 / 下达
+    # 为什么要这块：聊天工具解决「说过了」，但不解决「谁真的看了、谁交了东西」。
+    # 这里只记三件事——下达发出去、有人读过、有人确认/交付。别的一概不存。
+    @staticmethod
+    def _group_code() -> str:
+        import secrets as _s
+        return _s.token_urlsafe(6)[:7].upper().replace("-", "X").replace("_", "Y")
+
+    def group_create(self, name: str, owner: str, shown: str = "") -> Dict:
+        import secrets as _s
+        gid = "g" + _s.token_urlsafe(6).replace("-", "").replace("_", "")[:10]
+        code = self._group_code()
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            for _ in range(6):
+                try:
+                    self._conn.execute(
+                        "INSERT INTO groups(gid,name,code,owner,created_at) VALUES(?,?,?,?,?)",
+                        (gid, (name or "未命名小组")[:40], code, owner, now))
+                    break
+                except sqlite3.IntegrityError:
+                    code = self._group_code()
+            self._conn.execute(
+                "INSERT OR REPLACE INTO group_members(gid,person,role,shown,joined_at,last_seen)"
+                " VALUES(?,?,?,?,?,?)", (gid, owner, "lead", (shown or "")[:24], now, now))
+            self._conn.commit()
+        return {"gid": gid, "code": code, "name": name}
+
+    def group_join(self, code: str, person: str, shown: str = "") -> Dict:
+        code = (code or "").strip().upper()
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            g = self._conn.execute("SELECT * FROM groups WHERE code=?", (code,)).fetchone()
+            if not g:
+                return {"ok": False, "error": "邀请码不对，或这个小组已经解散"}
+            self._conn.execute(
+                "INSERT INTO group_members(gid,person,role,shown,joined_at,last_seen)"
+                " VALUES(?,?,?,?,?,?) ON CONFLICT(gid,person) DO UPDATE SET"
+                " shown=COALESCE(NULLIF(excluded.shown,''),group_members.shown), last_seen=?",
+                (g["gid"], person, "member", (shown or "")[:24], now, now, now))
+            self._conn.commit()
+        return {"ok": True, "gid": g["gid"], "name": g["name"]}
+
+    def group_of(self, person: str) -> Dict:
+        """这个人所在的小组（一人先只归一个组）+ 成员 + 下达 + 我的已读状态。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT g.* FROM groups g JOIN group_members m ON m.gid=g.gid"
+                " WHERE m.person=? ORDER BY m.joined_at LIMIT 1", (person,)).fetchone()
+            if not row:
+                return {"in_group": False}
+            self._conn.execute("UPDATE group_members SET last_seen=? WHERE gid=? AND person=?",
+                               (datetime.now().isoformat(timespec="seconds"),
+                                row["gid"], person))
+            self._conn.commit()
+            gid = row["gid"]
+            members = [dict(r) for r in self._conn.execute(
+                "SELECT person,role,shown,joined_at,last_seen FROM group_members"
+                " WHERE gid=? ORDER BY CASE role WHEN 'lead' THEN 0 ELSE 1 END, joined_at",
+                (gid,)).fetchall()]
+            posts = [dict(r) for r in self._conn.execute(
+                "SELECT * FROM group_posts WHERE gid=? ORDER BY id DESC LIMIT 120",
+                (gid,)).fetchall()]
+            reads = {r["post_id"]: dict(r) for r in self._conn.execute(
+                "SELECT * FROM group_reads WHERE person=? AND post_id IN"
+                " (SELECT id FROM group_posts WHERE gid=?)", (person, gid)).fetchall()}
+            stat = {}
+            # 回执只算「别人」：发起人自己那一格不算已读，否则 1/2 会被读成有组员看过
+            for r in self._conn.execute(
+                    "SELECT r.post_id AS pid, COUNT(*) AS n,"
+                    " SUM(CASE WHEN r.ack_at IS NOT NULL THEN 1 ELSE 0 END) AS a"
+                    " FROM group_reads r JOIN group_posts p ON p.id=r.post_id"
+                    " WHERE p.gid=? AND r.person<>p.sender GROUP BY r.post_id",
+                    (gid,)).fetchall():
+                stat[r["pid"]] = {"read": r["n"], "ack": r["a"] or 0}
+        role = next((m["role"] for m in members if m["person"] == person), "member")
+        for p in posts:
+            p["mine"] = reads.get(p["id"], {})
+            p["read_n"] = stat.get(p["id"], {}).get("read", 0)
+            p["ack_n"] = stat.get(p["id"], {}).get("ack", 0)
+            p["is_mine"] = p.get("sender") == person
+        return {"in_group": True, "gid": gid, "name": row["name"], "code": row["code"],
+                "owner": row["owner"], "role": role, "members": members, "posts": posts,
+                "unread": sum(1 for p in posts
+                              if not p["is_mine"] and not p["mine"].get("read_at")),
+                "need_ack": sum(1 for p in posts
+                                if p.get("kind") in ("task", "doc") and not p["is_mine"]
+                                and not p["mine"].get("ack_at"))}
+
+    def group_post(self, gid: str, sender: str, sender_name: str = "", kind: str = "note",
+                   title: str = "", body: str = "", link: str = "", due: str = "",
+                   ref: str = "") -> Dict:
+        kind = kind if kind in ("task", "doc", "note", "digest") else "note"
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            ok = self._conn.execute("SELECT 1 FROM group_members WHERE gid=? AND person=?",
+                                    (gid, sender)).fetchone()
+            if not ok:
+                return {"ok": False, "error": "你不在这个小组里"}
+            cur = self._conn.execute(
+                "INSERT INTO group_posts(gid,ts,sender,sender_name,kind,title,body,link,due,ref)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (gid, now, sender, (sender_name or "")[:24], kind, (title or "")[:120],
+                 (body or "")[:4000], (link or "")[:400], (due or "")[:32], (ref or "")[:60]))
+            pid = cur.lastrowid
+            # 发起人自己算已读（不然回执表里永远缺一格）
+            self._conn.execute(
+                "INSERT OR REPLACE INTO group_reads(post_id,person,read_at) VALUES(?,?,?)",
+                (pid, sender, now))
+            self._conn.commit()
+        return {"ok": True, "id": pid}
+
+    def group_mark(self, post_id: int, person: str, ack: bool = False) -> Dict:
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            row = self._conn.execute("SELECT gid FROM group_posts WHERE id=?",
+                                     (post_id,)).fetchone()
+            if not row:
+                return {"ok": False, "error": "这条下达不存在"}
+            mem = self._conn.execute("SELECT 1 FROM group_members WHERE gid=? AND person=?",
+                                     (row["gid"], person)).fetchone()
+            if not mem:
+                return {"ok": False, "error": "你不在这个小组里"}
+            if ack:
+                self._conn.execute(
+                    "INSERT INTO group_reads(post_id,person,read_at,ack_at) VALUES(?,?,?,?)"
+                    " ON CONFLICT(post_id,person) DO UPDATE SET"
+                    " read_at=COALESCE(group_reads.read_at,excluded.read_at), ack_at=excluded.ack_at",
+                    (post_id, person, now, now))
+            else:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO group_reads(post_id,person,read_at) VALUES(?,?,?)",
+                    (post_id, person, now))
+            self._conn.commit()
+        return {"ok": True}
+
+    def group_code(self, gid: str) -> str:
+        with self._lock:
+            r = self._conn.execute("SELECT code FROM groups WHERE gid=?", (gid,)).fetchone()
+        return r["code"] if r else ""
+
+    def group_console(self, days: int = 7) -> Dict:
+        """管理者监控：谁在用、谁在产、谁没读、谁没交。只出工作侧的计数。"""
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        with self._lock:
+            gs = [dict(r) for r in self._conn.execute(
+                "SELECT gid,name,code,created_at FROM groups ORDER BY created_at DESC").fetchall()]
+            members = [dict(r) for r in self._conn.execute(
+                "SELECT gid,person,role,shown,joined_at,last_seen FROM group_members").fetchall()]
+            posts = [dict(r) for r in self._conn.execute(
+                "SELECT id,gid,ts,sender,kind,title,due FROM group_posts"
+                " ORDER BY id DESC LIMIT 300").fetchall()]
+            reads = [dict(r) for r in self._conn.execute(
+                "SELECT post_id,person,read_at,ack_at FROM group_reads").fetchall()]
+            # 每人的采集/产出：只统计 7 天内的真实事件（events 按设备号记，靠 visits 归到人）
+            ev = {}
+            for r in self._conn.execute(
+                    "SELECT v.person AS person, e.kind AS kind, COUNT(*) AS n FROM events e"
+                    " JOIN visits v ON v.vid=e.vid"
+                    " WHERE e.ts>=? GROUP BY v.person, e.kind", (since,)).fetchall():
+                ev.setdefault(r["person"], {})[r["kind"]] = r["n"]
+        per_person = {}
+        for m in members:
+            per_person.setdefault(m["person"], []).append(m)
+
+        def intel_of(p: str) -> int:
+            v = self.get_kv("latest:" + p) or {}
+            return len(v.get("intel") or [])
+
+        # 回执率：每条任务/文档 × 除发起人外的组员，实际确认的比例
+        expected = 0
+        for p in posts:
+            if p["kind"] in ("task", "doc"):
+                expected += max(0, len([m for m in members if m["gid"] == p["gid"]]) - 1)
+        got_ack = len([r for r in reads if r.get("ack_at")])
+        rows = []
+        for person, ms in per_person.items():
+            kind = ev.get(person, {})
+            mine_reads = [r for r in reads if r["person"] == person]
+            todo_posts = [p for p in posts if p["kind"] in ("task", "doc")]
+            unread = 0
+            for p in todo_posts:
+                if p["sender"] == person:
+                    continue
+                hit = next((r for r in mine_reads if r["post_id"] == p["id"]), None)
+                if not hit or not hit.get("read_at"):
+                    unread += 1
+            acked = len([r for r in mine_reads if r.get("ack_at")])
+            rows.append({
+                "person": person,
+                "shown": ms[0].get("shown") or person[:8],
+                "role": ms[0].get("role") or "member",
+                "group": next((g["name"] for g in gs if g["gid"] == ms[0]["gid"]), ""),
+                "gid": ms[0]["gid"],
+                "joined": ms[0].get("joined_at", ""),
+                "last_seen": max([m.get("last_seen") or "" for m in ms] or [""]),
+                "runs": kind.get("run_start", 0),
+                "sources": kind.get("add_source", 0) + kind.get("import_sites", 0),
+                "intel": intel_of(person),
+                # 协作动作直接数表，不依赖事件是否记全
+                "posts": len([p for p in posts if p["sender"] == person]),
+                "delivers": len([p for p in posts
+                                 if p["sender"] == person and p["kind"] == "digest"]),
+                "unread": unread,
+                "acks": acked,
+            })
+        rows.sort(key=lambda r: (r["unread"] == 0, r["last_seen"]), reverse=True)
+        matrix = []
+        for p in posts[:40]:
+            rlist = [r for r in reads
+                     if r["post_id"] == p["id"] and r["person"] != p["sender"]]
+            matrix.append({
+                **p,
+                "read": [r["person"] for r in rlist if r.get("read_at")],
+                "ack": [r["person"] for r in rlist if r.get("ack_at")],
+                "total": len([m for m in members if m["gid"] == p["gid"]]),
+            })
+        return {"groups": gs, "members": rows, "posts": matrix,
+                "window_days": days,
+                "stats": {
+                    "people": len(rows),
+                    "active_today": len([r for r in rows
+                                         if (r["last_seen"] or "")[:10] ==
+                                         datetime.now().date().isoformat()]),
+                    "unread": sum(r["unread"] for r in rows),
+                    "tasks": len([p for p in posts if p["kind"] in ("task", "doc")]),
+                    "ack_rate": round(100.0 * got_ack / expected, 1) if expected else 0.0,
+                    "silent": len([r for r in rows
+                                   if not r["runs"] and not r["posts"] and not r["intel"]]),
+                }}
 
     # ---------------------------------------------------------------- 站主看板
     def stats(self, days: int = 30) -> Dict:

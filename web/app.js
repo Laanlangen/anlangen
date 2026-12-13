@@ -77,6 +77,7 @@ async function showTab(name) {
   if (tab.dataset.tab === 'crowd') await loadCrowd();
   if (tab.dataset.tab === 'plan') await loadPlan();
   if (tab.dataset.tab === 'audit') await loadAudit();
+  if (tab.dataset.tab === 'group') await loadGroup();
 }
 $$('.tab').forEach(tab => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
 window.addEventListener('hashchange', () => showTab(location.hash.slice(1) || 'run'));
@@ -720,6 +721,153 @@ async function loadAudit() {
   ).join('') || '<p class="empty">无记录</p>';
 }
 
+/* ---------------- 小组：下达 / 已读 / 交付 ---------------- */
+let GROUP = { in_group: false };
+const KIND_LABEL = { task: '任务', doc: '文档', note: '留言', digest: '交付' };
+
+function myName() {
+  let n = localStorage.getItem('anlangen.name') || '';
+  if (!n) {
+    n = (prompt('组里怎么称呼你？（只显示给组内的人，随时可改）', '') || '').trim().slice(0, 12);
+    if (n) localStorage.setItem('anlangen.name', n);
+  }
+  return n;
+}
+function ago(ts) {
+  if (!ts) return '—';
+  const t = new Date(String(ts).replace(' ', 'T')).getTime();
+  if (!t || isNaN(t)) return String(ts).slice(5, 16);
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 90) return '刚刚';
+  if (s < 3600) return Math.round(s / 60) + ' 分钟前';
+  if (s < 86400) return Math.round(s / 3600) + ' 小时前';
+  if (s < 86400 * 30) return Math.round(s / 86400) + ' 天前';
+  return String(ts).slice(0, 10);
+}
+
+async function loadGroup() {
+  const r = await api('/api/group');
+  GROUP = r || { in_group: false };
+  const empty = $('#groupEmpty'), main = $('#groupMain');
+  if (!empty || !main) return;
+  if (!r || !r.in_group) {
+    empty.hidden = false; main.hidden = true;
+    const dot = $('#tabGroupDot'); if (dot) dot.hidden = true;
+    return;
+  }
+  empty.hidden = true; main.hidden = false;
+  $('#grpTitle').textContent = r.name || '小组';
+  $('#grpCodeView').textContent = r.code || '—';
+  $('#grpMeta').textContent = (r.members || []).length + ' 人 · 你的身份：' +
+    (r.role === 'lead' ? '组长' : '组员');
+  $('#grpStat').textContent = '未读 ' + (r.unread || 0) + ' · 待确认 ' + (r.need_ack || 0);
+
+  const dot = $('#tabGroupDot');
+  if (dot) dot.hidden = !(r.unread > 0);
+
+  $('#grpMembers').innerHTML = (r.members || []).map(m => {
+    const fresh = (m.last_seen || '').slice(0, 10) === new Date().toISOString().slice(0, 10);
+    return '<span class="gm' + (m.role === 'lead' ? ' lead' : '') + '">' +
+      '<i>' + esc((m.shown || m.person || '?').slice(0, 1)) + '</i>' +
+      '<b>' + esc(m.shown || (m.person || '').slice(0, 8)) + '</b>' +
+      (m.role === 'lead' ? ' · 组长' : '') +
+      '<span class="dot' + (fresh ? ' on' : '') + '"></span></span>';
+  }).join('');
+
+  $('#grpPosts').innerHTML = (r.posts || []).map(p => {
+    const mine = p.mine || {};
+    const unread = !p.is_mine && !mine.read_at;
+    const k = p.kind || 'note';
+    const total = Math.max(1, (r.members || []).length - 1);
+    const rp = Math.min(100, 100 * (p.read_n || 0) / total);
+    const ap = Math.min(100, 100 * (p.ack_n || 0) / total);
+    const needAck = (k === 'task' || k === 'doc') && !p.is_mine;
+    const showAck = k === 'task' || k === 'doc' || k === 'digest';
+    const dueTxt = p.due ? ' · 截止 ' + esc(p.due) : '';
+    const link = p.link
+      ? '<div class="post-body"><a href="' + esc(p.link) + '" target="_blank" rel="noopener">' +
+        esc(p.link) + '</a></div>' : '';
+    return '<div class="post' + (unread ? ' unread' : '') + (k === 'task' ? ' post-task' : '') +
+      '" data-id="' + p.id + '">' +
+      '<div class="post-head"><span class="post-kind k-' + k + '">' + (KIND_LABEL[k] || k) + '</span>' +
+      '<span class="post-title">' + esc(p.title || '(无标题)') + '</span>' +
+      '<span class="post-meta">' + esc(p.sender_name || (p.sender || '').slice(0, 8)) + ' · ' +
+      ago(p.ts) + dueTxt + '</span></div>' +
+      (p.body ? '<div class="post-body">' + esc(p.body) + '</div>' : '') + link +
+      '<div class="post-foot">' +
+      '<span class="rc">已读 ' + (p.read_n || 0) + '/' + total +
+      ' <span class="rc-bar"><i style="width:' + rp + '%"></i></span></span>' +
+      (showAck ? '<span class="rc">确认 ' + (p.ack_n || 0) +
+        ' <span class="rc-bar"><i class="ack" style="width:' + ap + '%"></i></span></span>' : '') +
+      (mine.ack_at ? '<span class="pill ok">你已确认</span>'
+        : needAck ? '<button class="mini ackBtn" data-id="' + p.id + '">确认收到</button>'
+        : (p.is_mine ? '<span class="pill idle">我发出的</span>' : '')) +
+      '</div></div>';
+  }).join('') || '<p class="empty">组里还没有下达。写一条，或者把最新采集交付上去。</p>';
+
+  // 看到即已读：只对别人发的、且还没读过的上报一次
+  (r.posts || []).filter(p => !p.is_mine && !(p.mine || {}).read_at).forEach(p => {
+    api('/api/group/read', {method: 'POST', body: {id: p.id}}).catch(() => {});
+  });
+  $$('#grpPosts .ackBtn').forEach(b => b.addEventListener('click', async () => {
+    await api('/api/group/read', {method: 'POST', body: {id: +b.dataset.id, ack: true}});
+    await loadGroup();
+  }));
+}
+
+async function groupPost(kind) {
+  const gid = GROUP.gid;
+  if (!gid) return;
+  const body = {
+    gid, kind,
+    shown: myName(),
+    title: kind === 'digest' ? '' : ($('#grpTitleIn') || {}).value || '',
+    body: kind === 'digest' ? '' : ($('#grpBodyIn') || {}).value || '',
+    due: ($('#grpDue') || {}).value || '',
+    link: '',
+  };
+  if (kind !== 'digest' && !body.title.trim()) {
+    $('#grpPostNote').textContent = '标题不能空'; return;
+  }
+  const r = await api('/api/group/post', {method: 'POST', body});
+  if (r.error) { $('#grpPostNote').textContent = r.error; return; }
+  if ($('#grpTitleIn')) $('#grpTitleIn').value = '';
+  if ($('#grpBodyIn')) $('#grpBodyIn').value = '';
+  $('#grpPostNote').textContent = '已发出';
+  await loadGroup();
+}
+
+if ($('#btnGrpCreate')) $('#btnGrpCreate').addEventListener('click', async () => {
+  const name = ($('#grpName') || {}).value || '';
+  const r = await api('/api/group/create', {method: 'POST', body: {name, shown: myName()}});
+  if (r.error) { $('#grpNote').textContent = r.error; return; }
+  $('#grpNote').textContent = '建好了，邀请码 ' + r.code + ' —— 发给组里的人';
+  await loadGroup();
+});
+if ($('#btnGrpJoin')) $('#btnGrpJoin').addEventListener('click', async () => {
+  const code = ($('#grpCodeIn') || {}).value || '';
+  if (!code.trim()) { $('#grpNote').textContent = '先填邀请码'; return; }
+  const r = await api('/api/group/join', {method: 'POST', body: {code, shown: myName()}});
+  if (!r.ok) { $('#grpNote').textContent = r.error || '加入失败'; return; }
+  await loadGroup();
+});
+if ($('#btnGrpCopy')) $('#btnGrpCopy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText((GROUP.code || ''));
+    status('邀请码已复制');
+  } catch (e) { status('复制失败，手动选一下'); }
+});
+if ($('#btnGrpPost')) $('#btnGrpPost').addEventListener('click', () => {
+  groupPost(($('#grpKind') || {}).value || 'note');
+});
+if ($('#btnGrpDeliver')) $('#btnGrpDeliver').addEventListener('click', async () => {
+  if (!GROUP.gid) return;
+  const r = await api('/api/group/digest', {method: 'POST',
+    body: {gid: GROUP.gid, shown: myName()}});
+  $('#grpPostNote').textContent = r.ok ? '已交付到组里' : (r.error || '交付失败');
+  if (r.ok) await loadGroup();
+});
+
 /* ---------------- 镜像拓扑：观测者居中，信源环绕 ---------------- */
 let TOPO = { sites: [], sources: [] };
 
@@ -1126,6 +1274,14 @@ if ($('#btnReportGo')) $('#btnReportGo').addEventListener('click', () => showTab
   try {
     const d = await api('/api/sources');
     SRC_N = (d.sources || []).length;
+  } catch (e) {}
+  try {
+    const g = await api('/api/group');
+    if (g && g.in_group) {
+      GROUP = g;
+      const dot = $('#tabGroupDot');
+      if (dot) dot.hidden = !(g.unread > 0);
+    }
   } catch (e) {}
   syncGuide();
   try { const l = await api('/api/latest'); if (l && l.intel && l.intel.length) render(l); } catch (e) {}
