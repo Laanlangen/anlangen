@@ -6,6 +6,9 @@ const LS = 'anlangen.admin';
 const URL_TOKEN = new URLSearchParams(location.search).get('token') || '';
 let TOKEN = URL_TOKEN || localStorage.getItem(LS) || '';
 let DAYS = 7, DATA = null, TIMER = null;
+let MODE = new URLSearchParams(location.search).get('mode')
+  || localStorage.getItem('anlangen.ent.mode') || 'brief';
+let TRACE_WHO = '', TRACE_WHAT = '';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
@@ -260,8 +263,135 @@ function render(d) {
   // 情报来源
   $('#hosts').innerHTML = bars(d.content.hosts, 'host');
 
+  renderBrief(d);
+  renderCompare(d);
+  renderTrace(d);
+
   $('#wins').innerHTML = [1, 3, 7, 14, 30].map(n =>
     `<button data-d="${n}" class="${n === DAYS ? 'on' : ''}">${n} 天</button>`).join('');
+}
+
+/* ---------------- 模式：汇报 · 对比 · 追踪 · 考核 ---------------- */
+function applyMode(m, keepScroll) {
+  MODE = m;
+  localStorage.setItem('anlangen.ent.mode', m);
+  const y = window.scrollY;
+  document.querySelectorAll('section[data-m]').forEach(el => {
+    el.hidden = (el.dataset.m || '').split(' ').indexOf(m) < 0;
+  });
+  document.querySelectorAll('#modes button').forEach(b =>
+    b.classList.toggle('on', b.dataset.m === m));
+  if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
+}
+
+/* 汇报：把数字读成句子。老板不读表格 */
+function renderBrief(d) {
+  const arr = d.narrative || [];
+  $('#narr').innerHTML = arr.map(n => '<p class="' + n.k + '">' + esc(n.t) + '</p>').join('');
+  const items = [['runs', '采集轮次'], ['dispatch', '下达'], ['ack', '确认人次'],
+    ['digest', '交付'], ['active', '活跃人数']];
+  $('#deltaRow').innerHTML = items.map(function (it) {
+    const x = (d.delta || {})[it[0]] || { prev: 0, now: 0, diff: 0, pct: null };
+    const cls = x.diff > 0 ? 'up' : x.diff < 0 ? 'down' : 'flat';
+    const pct = x.pct == null ? (x.now ? '上期无' : '—')
+      : ((x.diff > 0 ? '+' : '') + x.pct + '%');
+    return '<div><div class="k">' + it[1] + '</div>' +
+      '<div class="v ' + cls + '">' + num(x.now) +
+      '<small>上期 ' + num(x.prev) + ' · ' + pct + '</small></div></div>';
+  }).join('');
+}
+
+/* 对比：同一口径换时间 */
+function renderCompare(d) {
+  const rows = [['runs', '采集轮次'], ['dispatch', '下达条数'], ['read', '已读人次'],
+    ['ack', '确认人次'], ['digest', '交付条数'], ['active', '活跃人数']];
+  const max = Math.max(1, ...rows.map(r => {
+    const x = (d.delta || {})[r[0]] || {};
+    return Math.max(x.prev || 0, x.now || 0);
+  }));
+  $('#cmpTable').innerHTML = '<table class="cmp"><thead><tr>' +
+    '<th>指标</th><th style="text-align:right">上期</th><th style="text-align:right">本期</th>' +
+    '<th style="text-align:right">差</th><th style="text-align:center">变化</th><th>规模</th>' +
+    '</tr></thead><tbody>' + rows.map(function (r) {
+      const x = (d.delta || {})[r[0]] || { prev: 0, now: 0, diff: 0, pct: null };
+      const cls = x.diff > 0 ? 'up' : x.diff < 0 ? 'down' : 'flat';
+      const pct = x.pct == null ? (x.now ? '新增' : '—')
+        : ((x.diff > 0 ? '+' : '') + x.pct + '%');
+      const wp = Math.round(100 * (x.prev || 0) / max);
+      const wn = Math.round(100 * (x.now || 0) / max);
+      return '<tr><td>' + r[1] + '</td>' +
+        '<td class="n">' + num(x.prev) + '</td>' +
+        '<td class="n"><b>' + num(x.now) + '</b></td>' +
+        '<td class="n ' + cls + '">' + (x.diff > 0 ? '+' : '') + num(x.diff) + '</td>' +
+        '<td style="text-align:center" class="' + cls + '">' + pct + '</td>' +
+        '<td><span class="sparkbar"><i style="width:' + wn + '%"></i></span>' +
+        '<span style="font-size:9px;color:var(--ink-2);margin-left:6px">上期 ' + wp + '%</span></td>' +
+        '</tr>';
+    }).join('') + '</tbody></table>';
+
+  // 项目互比
+  $('#cmpProj').innerHTML = (d.projects || []).length ? '<table class="cmp"><thead><tr>' +
+    '<th>项目</th><th style="text-align:right">人</th><th style="text-align:right">下达</th>' +
+    '<th>完成度</th><th>确认率</th></tr></thead><tbody>' +
+    d.projects.map(pj => '<tr><td>' + esc(pj.project || pj.name) + '</td>' +
+      '<td class="n">' + (pj.members || []).length + '</td>' +
+      '<td class="n">' + (pj.tasks || []).filter(t => t.kind !== 'digest').length + '</td>' +
+      '<td><span class="sparkbar"><i style="width:' + (pj.progress || 0) + '%"></i></span>' +
+      '<span style="font-size:9px;color:var(--ink-2);margin-left:6px">' + (pj.progress || 0) + '%</span></td>' +
+      '<td><span class="sparkbar"><i style="width:' + (pj.ack_rate || 0) + '%"></i></span>' +
+      '<span style="font-size:9px;color:var(--ink-2);margin-left:6px">' + (pj.ack_rate || 0) + '%</span></td>' +
+      '</tr>').join('') + '</tbody></table>'
+    : '<p class="risk-empty">还没有项目。</p>';
+
+  // 人与组均的偏差
+  const people = d.people || [];
+  const mean = people.length
+    ? Math.round(people.reduce((a, p) => a + (p.overall || 0), 0) / people.length) : 0;
+  $('#cmpPeople').innerHTML = people.length ? '<table class="cmp"><thead><tr>' +
+    '<th>成员</th><th style="text-align:right">综合</th><th style="text-align:right">组均</th>' +
+    '<th style="text-align:center">偏差</th><th>相对位置</th></tr></thead><tbody>' +
+    people.map(p => {
+      const dv = (p.overall || 0) - mean;
+      const w = Math.min(48, Math.abs(dv));
+      const cls = dv > 0 ? '' : 'neg';
+      const side = dv >= 0 ? 'left:50%' : 'right:50%';
+      return '<tr><td><b>' + esc(p.shown) + '</b></td>' +
+        '<td class="n">' + (p.overall || 0) + '</td>' +
+        '<td class="n">' + mean + '</td>' +
+        '<td style="text-align:center" class="' + (dv > 0 ? 'up' : dv < 0 ? 'down' : 'flat') + '">' +
+        (dv > 0 ? '+' : '') + dv + '</td>' +
+        '<td><span class="dev"><span class="dev-bar"><span class="mid"></span>' +
+        '<i class="' + cls + '" style="' + side + ';width:' + w + '%"></i></span>' +
+        '<span style="font-size:9px;color:var(--ink-2)">' +
+        (dv === 0 ? '持中' : dv > 0 ? '高于组均' : '低于组均') + '</span></span></td></tr>';
+    }).join('') + '</tbody></table>'
+    : '<p class="risk-empty">暂无成员。</p>';
+}
+
+/* 追踪：动作流水，可按人和类型筛 */
+function renderTrace(d) {
+  const all = d.timeline || [];
+  const whoSel = $('#traceWho');
+  const names = [];
+  all.forEach(x => { if (x.who && names.indexOf(x.who) < 0) names.push(x.who); });
+  const cur = TRACE_WHO;
+  whoSel.innerHTML = '<option value="">全部</option>' +
+    names.map(n => '<option value="' + esc(n) + '"' +
+      (n === cur ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+
+  const list = all.filter(x => (!TRACE_WHO || x.who === TRACE_WHO) &&
+    (!TRACE_WHAT || x.cls === TRACE_WHAT || (TRACE_WHAT === 'read' && x.what === '已读')));
+  $('#traceNote').textContent = list.length + ' / ' + all.length + ' 条';
+  $('#timeline').innerHTML = list.length ? '<table class="tl"><tbody>' +
+    list.map(x => '<tr>' +
+      '<td class="ts">' + esc((x.ts || '').replace('T', ' ').slice(5, 16)) + '</td>' +
+      '<td class="who"><b>' + esc(x.who) + '</b></td>' +
+      '<td class="act"><span class="' + (x.cls || '') + '">' + esc(x.what) + '</span></td>' +
+      '<td class="ttl">' + esc((x.title || '').slice(0, 60)) +
+      (x.progress != null && x.progress > 0 ? ' <span style="color:var(--ink-2);font-size:10px">'
+        + x.progress + '%</span>' : '') + '</td>' +
+      '<td class="pj">' + esc(x.project || '') + '</td></tr>').join('') + '</tbody></table>'
+    : '<p class="tl-empty">这个筛选下没有动作。</p>';
 }
 
 /* ---------------- 载入 ---------------- */
@@ -304,6 +434,33 @@ $('#btnEnter').addEventListener('click', async () => {
   }
 });
 $('#token').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btnEnter').click(); });
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('#modes button');
+  if (b) applyMode(b.dataset.m);
+});
+if ($('#traceWho')) $('#traceWho').addEventListener('change', (e) => {
+  TRACE_WHO = e.target.value; if (DATA) renderTrace(DATA);
+});
+if ($('#traceWhat')) $('#traceWhat').addEventListener('change', (e) => {
+  TRACE_WHAT = e.target.value; if (DATA) renderTrace(DATA);
+});
+function briefText() {
+  if (!DATA) return '';
+  const w = DATA.window || {};
+  const head = (DATA.org || '企业数据台') + ' · ' + (w.start || '') + ' 至 ' + (w.end || '') +
+    '（' + (w.days || 7) + ' 天）';
+  return head + '\n\n' + (DATA.narrative || []).map(n => n.t).join('\n');
+}
+if ($('#btnCopyBrief')) $('#btnCopyBrief').addEventListener('click', async () => {
+  const t = briefText();
+  try {
+    await navigator.clipboard.writeText(t);
+    $('#copyNote').textContent = '已复制，可直接贴进周报';
+  } catch (e) {
+    $('#copyNote').textContent = t.slice(0, 40) + '…（复制失败，手动选）';
+  }
+});
 
 $('#btnOut').addEventListener('click', () => {
   localStorage.removeItem(LS); TOKEN = '';
@@ -356,6 +513,7 @@ $('#btnPrint').addEventListener('click', () => window.print());
 
 /* ---------------- 启动 ---------------- */
 (async function boot() {
+  applyMode(MODE, true);
   if (!TOKEN) { $('#gate').hidden = false; return; }
   await refresh(true);
   if (!$('#main').hidden) TIMER = setInterval(() => refresh(false), 60000);

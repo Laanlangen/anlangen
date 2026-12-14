@@ -972,7 +972,9 @@ class Store:
         for person, ms in per_person.items():
             kind = ev.get(person, {})
             mine_reads = [r for r in reads if r["person"] == person]
-            todo_posts = [p for p in posts if p["kind"] in ("task", "doc")]
+            my_gids = {m["gid"] for m in ms}
+            todo_posts = [p for p in posts
+                          if p["kind"] in ("task", "doc") and p["gid"] in my_gids]
             unread = 0
             for p in todo_posts:
                 if p["sender"] == person:
@@ -1036,7 +1038,9 @@ class Store:
         for g in gs:
             gp = [p for p in matrix if p["gid"] == g["gid"]]
             gm = [m for m in members if m["gid"] == g["gid"]]
-            prog = round(sum([p.get("progress") or 0 for p in gp]) / len(gp)) if gp else 0
+            gp_task = [p for p in gp if p["kind"] in ("task", "doc")]
+            prog = (round(sum([p.get("progress") or 0 for p in gp_task]) / len(gp_task))
+                    if gp_task else 0)
             exp = sum(max(0, len(gm) - 1) for p in gp if p["kind"] in ("task", "doc"))
             ok = sum(len(p["ack"]) for p in gp if p["kind"] in ("task", "doc"))
             projects.append({
@@ -1067,6 +1071,30 @@ class Store:
                 }}
 
     # ---------------------------------------------------------------- 企业版数据台
+    def _ent_counts(self, since: str, until: Optional[str] = None) -> Dict:
+        """一个窗口内的六个原始计数。对比两个窗口时只换上下界，口径不动。"""
+        hi = until or "9999-12-31T23:59:59"
+        with self._lock:
+            def n(sql: str) -> int:
+                r = self._conn.execute(sql, (since, hi)).fetchone()
+                return (r["n"] if r else 0) or 0
+            return {
+                "runs": n("SELECT COUNT(*) n FROM events e JOIN visits v ON v.vid=e.vid"
+                          " WHERE e.kind IN ('run_start','run') AND v.person<>'anon'"
+                          " AND e.ts>=? AND e.ts<?"),
+                "dispatch": n("SELECT COUNT(*) n FROM group_posts"
+                              " WHERE kind IN ('task','doc') AND ts>=? AND ts<?"),
+                "read": n("SELECT COUNT(*) n FROM group_reads WHERE read_at IS NOT NULL"
+                          " AND read_at>=? AND read_at<?"),
+                "ack": n("SELECT COUNT(*) n FROM group_reads WHERE ack_at IS NOT NULL"
+                         " AND ack_at>=? AND ack_at<?"),
+                "digest": n("SELECT COUNT(*) n FROM group_posts WHERE kind='digest'"
+                            " AND ts>=? AND ts<?"),
+                "active": n("SELECT COUNT(DISTINCT v.person) n FROM events e"
+                            " JOIN visits v ON v.vid=e.vid WHERE v.person<>'anon'"
+                            " AND e.ts>=? AND e.ts<?"),
+            }
+
     def enterprise_overview(self, days: int = 7) -> Dict:
         """企业版：多维度汇总。
 
@@ -1209,6 +1237,110 @@ class Store:
                         for pj in base["projects"] if 0 < pj["progress"] < 100],
         }
 
+        # ---- 对比维度：上一个等长窗口。没有「上期」，百分比就没有意义
+        prev = self._ent_counts(
+            (datetime.now() - timedelta(days=days * 2)).isoformat(timespec="seconds"), since)
+        cur = self._ent_counts(since)
+        delta = {}
+        for key in ("runs", "dispatch", "read", "ack", "digest", "active"):
+            a, b = prev.get(key, 0), cur.get(key, 0)
+            delta[key] = {"prev": a, "now": b, "diff": b - a,
+                          "pct": (round(100.0 * (b - a) / a) if a else None)}
+
+        # ---- 追踪维度：时间线。每个动作都能点回它属于哪个项目
+        with self._lock:
+            tl_posts = [dict(r) for r in self._conn.execute(
+                "SELECT p.ts AS ts, p.sender_name AS who, p.kind AS kind, p.title AS title,"
+                " p.due AS due, COALESCE(g.project, g.name, '') AS project"
+                " FROM group_posts p LEFT JOIN groups g ON g.gid=p.gid"
+                " WHERE p.ts>=? ORDER BY p.ts DESC LIMIT 60", (since,)).fetchall()]
+            tl_reads = [dict(r) for r in self._conn.execute(
+                "SELECT COALESCE(r.ack_at, r.read_at) AS ts,"
+                " COALESCE(m.shown, r.person) AS who,"
+                " CASE WHEN r.ack_at IS NOT NULL THEN 'ack' ELSE 'read' END AS kind,"
+                " p.title AS title, COALESCE(g.project, g.name, '') AS project,"
+                " r.progress AS progress"
+                " FROM group_reads r JOIN group_posts p ON p.id=r.post_id"
+                " LEFT JOIN groups g ON g.gid=p.gid"
+                " LEFT JOIN group_members m ON m.person=r.person AND m.gid=p.gid"
+                " WHERE COALESCE(r.ack_at, r.read_at)>=? AND r.person<>p.sender"
+                " ORDER BY ts DESC LIMIT 80",
+                (since,)).fetchall()]
+            tl_events = [dict(r) for r in self._conn.execute(
+                "SELECT e.ts AS ts, COALESCE(v.label, v.person, '') AS who, e.kind AS kind,"
+                " '' AS title, '' AS project FROM events e JOIN visits v ON v.vid=e.vid"
+                " WHERE e.ts>=? AND v.person<>'anon'"
+                " AND e.kind IN ('run_start','run','add_source','deliver','dispatch')"
+                " ORDER BY e.ts DESC LIMIT 40", (since,)).fetchall()]
+        TL = {"task": ("下达", "task"), "doc": ("下达", "task"), "digest": ("交付", "ok"),
+              "note": ("留言", ""), "ack": ("确认", "ok"), "read": ("已读", ""),
+              "run_start": ("采集", "ok"), "run": ("采集", "ok"),
+              "add_source": ("加信源", ""), "deliver": ("交付提炼", "ok"),
+              "dispatch": ("下发", "task")}
+        timeline = []
+        for row in tl_posts + tl_reads + tl_events:
+            label, cls = TL.get(row.get("kind") or "", (row.get("kind") or "", ""))
+            timeline.append({"ts": row.get("ts") or "", "who": row.get("who") or "—",
+                             "what": label, "cls": cls, "title": row.get("title") or "",
+                             "project": row.get("project") or "",
+                             "progress": row.get("progress")})
+        timeline = [x for x in timeline if x["ts"]]
+        timeline.sort(key=lambda x: x["ts"], reverse=True)
+        timeline = timeline[:70]
+
+        # ---- 汇报维度：把数字写成句子。老板不读表格，读结论
+        narrative = []
+        busy = [p for p in people if (p.get("runs") or 0) or (p.get("intel") or 0)]
+        ack_rate = base["stats"].get("ack_rate", 0)
+        rate_txt = ("%d" % ack_rate) if float(ack_rate).is_integer() else ("%.1f" % ack_rate)
+        if people:
+            narrative.append({
+                "k": "lead",
+                "t": "%d 人 / %d 个项目：本期采集 %d 轮、下达 %d 条、确认 %d 人次（确认率 %s%%），"
+                     "交付 %d 份提炼。"
+                     % (len(people), len(base["projects"]), cur["runs"], cur["dispatch"],
+                        cur["ack"], rate_txt, cur["digest"]),
+            })
+        bits = []
+        for key, name in (("runs", "采集"), ("dispatch", "下达"), ("ack", "确认"),
+                          ("digest", "交付")):
+            d0 = delta[key]
+            if d0["prev"] == 0 and d0["now"] == 0:
+                continue
+            if d0["prev"] == 0:
+                bits.append("%s %d（上期为 0）" % (name, d0["now"]))
+            elif d0["pct"] is None:
+                bits.append("%s %d" % (name, d0["now"]))
+            else:
+                sign = "+" if d0["diff"] > 0 else ""
+                bits.append("%s %d → %d（%s%d%%）" % (name, d0["prev"], d0["now"], sign,
+                                                     d0["pct"]))
+        if bits:
+            narrative.append({"k": "delta", "t": "与上一个 %d 天比：" % days + "、".join(bits) + "。"})
+
+        if risk["stalled"]:
+            narrative.append({
+                "k": "block",
+                "t": "卡点：" + "；".join("%s 停在 %d%%" % (x["project"], x["progress"])
+                                        for x in risk["stalled"][:3]) + "。",
+            })
+        if risk["unread"]:
+            narrative.append({
+                "k": "block",
+                "t": "没打开：" + "、".join("%s（%d 条）" % (x["shown"], x["n"])
+                                        for x in risk["unread"][:4]) + "。",
+            })
+        if risk["silent"]:
+            narrative.append({
+                "k": "block",
+                "t": "零产出：" + "、".join(x["shown"] for x in risk["silent"][:4]) + "。",
+            })
+        if risk["overdue"]:
+            narrative.append({"k": "block",
+                              "t": "逾期 %d 条任务已过截止日期。" % risk["overdue"]})
+        if not narrative:
+            narrative.append({"k": "lead", "t": "本窗口内还没有协作记录。"})
+
         return {
             "org": self.get_kv("org_name") or "企业数据台",
             "window": {"days": days, "start": dts[0] if dts else "",
@@ -1240,6 +1372,11 @@ class Store:
                                 key=lambda x: -x["n"])[:10],
             },
             "risk": risk,
+            "prev": prev,
+            "now": cur,
+            "delta": delta,
+            "timeline": timeline,
+            "narrative": narrative,
             "generated_at": datetime.now().isoformat(timespec="seconds"),
         }
 

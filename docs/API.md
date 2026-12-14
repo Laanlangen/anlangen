@@ -58,6 +58,7 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/admin` | 站主看板（令牌门禁） |
 | POST | `/api/identity` | 领签名身份卡 `{vid?, fp}`；同指纹跨设备号归并为同一个 `person` |
 | GET | `/api/enterprise/overview?days=1\|3\|7\|14\|30&token=` | 企业数据台多维度汇总（time/people/projects/funnel/content/risk） |
+| | ↳ 附加 `prev` / `now` / `delta`（上一等长窗口）、`timeline`（动作流水）、`narrative`（汇报句子） |
 | POST | `/api/enterprise/org?token=` | 改组织名 `{name}` → `kv=org_name` |
 | GET | `/api/admin/overview?token=` | 实测指标 + 身份连续性 + 效率估算 |
 | GET | `/api/admin/export?token=&fmt=json\|md\|csv\|html` | 完整导出（html 为单文件离线报告） |
@@ -104,6 +105,9 @@ BYOK 头：`X-LLM-Key` / `X-LLM-Provider` / `X-LLM-Model`，服务端不落盘�
 - `/api/enterprise/overview` 的五张视图同源：`kpi.runs` = `series[].runs` 之和，
   `funnel.ack` = `people[].acks` 之和，`funnel.dispatched` = 项目树下非 digest 条数。
   `tests/test_enterprise.py` 会校验这三条，改口径时先改测试；
+- `delta` 是「上一个等长窗口 → 本期」，只换时间上下界（`_ent_counts(since, until)`），不做加权，
+  所以 `delta.x.now` 与 `now.x` 必然相等；`prev` 为 0 时 `pct` 返回 `null`（前端显示「新增/上期无」，
+  不编造百分比）；`timeline` 不含发起人自己的「已读」（自己发的不算别人读）。
   也接受 `?token=` 一次性链接，进页面后写进本机 localStorage
 
 启动：`python server.py`，默认 `http://127.0.0.1:8766`。

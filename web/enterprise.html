@@ -40,13 +40,66 @@
   </header>
   <p class="ent-sub" id="sub">载入中</p>
 
-  <section class="sect">
-    <div class="sect-h"><span class="idx">01</span><h2>概览</h2>
-      <em id="kpiNote">同一窗口内的实测值，无估算</em></div>
-    <div class="kpi-grid" id="kpi"></div>
+  <nav class="ent-modes" id="modes">
+    <button data-m="brief" class="on">汇报<em>一页纸结论</em></button>
+    <button data-m="compare">对比<em>本期 vs 上期</em></button>
+    <button data-m="trace">追踪<em>动作流水</em></button>
+    <button data-m="audit">考核<em>多维矩阵</em></button>
+  </nav>
+
+  <!-- 01 汇报：给老板的一页纸 -->
+  <section class="sect" data-m="brief">
+    <div class="sect-h"><span class="idx">01</span><h2>本期结论</h2>
+      <em>由数据生成，不是模板填空；每条都能在下面找到出处</em></div>
+    <div class="brief" id="narr"></div>
+    <div class="delta-row" id="deltaRow"></div>
+    <div class="brief-act">
+      <button class="mini" id="btnCopyBrief">复制成周报文本</button>
+      <span class="note" id="copyNote"></span>
+    </div>
   </section>
 
-  <section class="sect ents-grid">
+  <!-- 02 对比：跟上期比、跟组均比、项目互比 -->
+  <section class="sect" data-m="compare">
+    <div class="sect-h"><span class="idx">02</span><h2>与上一窗口对比</h2>
+      <em>同口径、等长窗口，只换时间不做加权</em></div>
+    <div class="card" id="cmpTable"></div>
+  </section>
+  <section class="sect" data-m="compare">
+    <div class="sect-h"><span class="idx">03</span><h2>项目互比</h2>
+      <em>同一条水平线上看完成度与确认率，长短就是差距</em></div>
+    <div class="card" id="cmpProj"></div>
+  </section>
+  <section class="sect" data-m="compare">
+    <div class="sect-h"><span class="idx">04</span><h2>人与组均的偏差</h2>
+      <em>正数是在组均之上；这是相对位置，不是绩效评级</em></div>
+    <div class="card" id="cmpPeople"></div>
+  </section>
+
+  <!-- 03 追踪：谁在什么时候做了什么 -->
+  <section class="sect" data-m="trace">
+    <div class="sect-h"><span class="idx">05</span><h2>动作流水</h2>
+      <em>下达、已读、确认、交付、采集，逐条带项目名</em></div>
+    <div class="trace-bar">
+      <label><span>看谁</span><select id="traceWho"><option value="">全部</option></select></label>
+      <label><span>看哪类</span><select id="traceWhat">
+        <option value="">全部动作</option>
+        <option value="task">下达</option>
+        <option value="read">已读 / 确认</option>
+        <option value="ok">交付 / 采集</option>
+      </select></label>
+      <span class="note" id="traceNote"></span>
+    </div>
+    <div class="card nopad" id="timeline"></div>
+  </section>
+
+  <!-- 04 考核：KPI + 多维矩阵 -->
+  <section class="sect" data-m="audit">
+    <div class="sect-h"><span class="idx">06</span><h2>概览</h2>
+      <em>同一窗口内的实测值，无估算</em></div>
+    <div class="kpi-grid" id="kpi"></div>
+  </section>
+  <section class="sect ents-grid" data-m="audit">
     <div class="card span-2">
       <div class="card-h">时间趋势 <span>采集轮次 · 下达 · 确认 · 在线人数</span></div>
       <div id="chartTrend" class="chart"></div>
@@ -61,32 +114,32 @@
       <div id="catBars" class="bars"></div>
     </div>
   </section>
-
-  <section class="sect">
-    <div class="sect-h"><span class="idx">02</span><h2>人员多维</h2>
+  <section class="sect" data-m="audit">
+    <div class="sect-h"><span class="idx">07</span><h2>人员多维</h2>
       <em>六项按本次窗口内的最高值归一，颜色越深越靠前；最后一列是加权总分</em></div>
     <div class="card nopad"><div id="matrix"></div></div>
   </section>
-
-  <section class="sect">
-    <div class="sect-h"><span class="idx">03</span><h2>项目进度</h2>
-      <em>项目 → 每条下达 → 每个人的状态</em></div>
-    <div id="projects"></div>
-  </section>
-
-  <section class="sect ents-grid">
+  <section class="sect ents-grid" data-m="audit">
     <div class="card span-2">
       <div class="card-h">成员明细 <span>与导出的 CSV 同一口径</span></div>
       <div id="people"></div>
     </div>
     <div class="card">
-      <div class="card-h">风险清单 <span>逾期 · 沉默 · 未读 · 卡住</span></div>
-      <div id="risk"></div>
-    </div>
-    <div class="card">
       <div class="card-h">情报来源 <span>最近一轮提炼来自哪些站</span></div>
       <div id="hosts" class="bars"></div>
     </div>
+  </section>
+
+  <!-- 汇报与考核共用：项目进度、风险 -->
+  <section class="sect" data-m="brief audit">
+    <div class="sect-h"><span class="idx">08</span><h2>项目进度</h2>
+      <em>项目 → 每条下达 → 每个人的状态</em></div>
+    <div id="projects"></div>
+  </section>
+  <section class="sect" data-m="brief audit">
+    <div class="sect-h"><span class="idx">09</span><h2>风险清单</h2>
+      <em>逾期 · 沉默 · 未读 · 卡住；每一类都能直接指到人</em></div>
+    <div class="card" id="risk"></div>
   </section>
 
   <footer class="ent-foot">
