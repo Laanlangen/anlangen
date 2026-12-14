@@ -18,6 +18,7 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 import threading
 import time
 from datetime import datetime, timedelta
@@ -240,17 +241,56 @@ class Store:
         self.audit_path = audit_path or AUDIT_FILE
         self._lock = threading.RLock()
         os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        with self._lock:
-            self._conn.executescript(SCHEMA)
-            try:
-                self._conn.execute("PRAGMA journal_mode=WAL")
-            except sqlite3.DatabaseError:
-                pass
-            self._conn.commit()
+        self._conn = self._open_db()
         self._migrate_legacy_json()
         self._ensure_identity_columns()
+
+    def _open_db(self) -> sqlite3.Connection:
+        """打开库；库坏了就隔离重建，绝不让整个服务起不来。
+
+        为什么会坏：托管环境会在写盘中途把实例挂起/回收，SQLite 文件或 WAL
+        可能停在半截。以前这里直接抛 DatabaseError，后果是**整站 502**——
+        一个坏文件把工作台、企业台、站主台一起带走，而且用户无从下手。
+        现在把坏文件改名留档（.corrupt-时间戳），另起一个空库，
+        并在 stderr 明说「原文件在哪、可以拿来抢救」，不静默丢数据。
+        """
+        try:
+            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            with self._lock:
+                conn.executescript(SCHEMA)
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                except sqlite3.DatabaseError:
+                    pass
+                conn.commit()
+            # 上面 executerscript 只建表，读一次才真正把损坏的文件暴露出来
+            conn.execute("SELECT COUNT(*) FROM kv").fetchone()
+            return conn
+        except sqlite3.DatabaseError as e:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            keep = "%s.corrupt-%s" % (self.db_path, stamp)
+            try:
+                os.replace(self.db_path, keep)
+                for ext in ("-wal", "-shm"):
+                    if os.path.exists(self.db_path + ext):
+                        os.replace(self.db_path + ext, keep + ext)
+            except OSError:
+                keep = "（改名失败，已就地重建）"
+            sys.stderr.write(
+                "[store] 数据库损坏（%s），已隔离重建：%s\n"
+                "[store] 原文件留在 %s，需要抢救数据时用它\n" % (e, self.db_path, keep))
+            sys.stderr.flush()
+            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            with self._lock:
+                conn.executescript(SCHEMA)
+                conn.commit()
+            return conn
 
     def _ensure_identity_columns(self) -> None:
         """老库补列：身份归并是后加的，不能要求用户重建库。"""
