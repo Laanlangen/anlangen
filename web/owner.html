@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>anlangen · 站主台</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/owner.css">
+</head>
+<body class="own">
+
+<section class="own-gate" id="gate" hidden>
+  <div class="own-gate-in">
+    <div class="own-brand">anlangen <i>/</i> 站主台</div>
+    <p class="own-gate-say">这一页是令牌的源头，只有 <b>owner</b> 令牌能进。
+      进去之后，谁在什么时候用哪张令牌打开过哪个接口，一条不落地列在备案里。</p>
+    <label><span>站主令牌</span><input id="token" type="password" placeholder="粘贴令牌（owner）"></label>
+    <div class="actions">
+      <button class="primary" id="btnEnter">进入</button>
+      <span class="own-err" id="gateErr"></span>
+    </div>
+    <p class="own-gate-note">初始令牌在 <code>data/admin_token.txt</code>，启动时已登记为
+      「站主令牌（初始）」。第一次进来建议立刻发一张新的 operator 令牌给别人用，
+      自己这张只留在本机。</p>
+  </div>
+</section>
+
+<div class="own-wrap" id="main" hidden>
+  <header class="own-top">
+    <div>
+      <div class="own-brand">anlangen <i>/</i> 站主台</div>
+      <h1 class="own-h1">令牌与备案</h1>
+    </div>
+    <div class="own-acts">
+      <button class="mini" id="btnRefresh">刷新</button>
+      <button class="mini" id="btnExport">导出备案包</button>
+    </div>
+  </header>
+
+  <p class="own-sub" id="chainLine">正在核对哈希链…</p>
+
+  <section class="own-sec">
+    <h2 class="own-h2">发一张新令牌<span class="own-h2n">明文只出现一次，库里只存哈希</span></h2>
+    <div class="own-form">
+      <label><span>给谁用（备注）</span><input id="nLabel" placeholder="例：张三 · 施工组 · 只读"></label>
+      <label><span>所属企业</span><input id="nOrg" placeholder="例：某某进出口"></label>
+      <label><span>权限</span>
+        <select id="nRole">
+          <option value="operator">operator · 能干活，不能发令牌</option>
+          <option value="viewer">viewer · 只能看</option>
+          <option value="owner">owner · 同级站主</option>
+        </select>
+      </label>
+      <button class="primary" id="btnNew">生成</button>
+    </div>
+    <div class="own-new" id="newBox" hidden>
+      <div class="own-new-k">这张令牌的唯一一次明文</div>
+      <code id="newTok"></code>
+      <div class="own-new-a">
+        <button class="mini" id="btnCopy">复制</button>
+        <span class="own-note">关掉就找不回来。丢了只能吊销重发，旧记录仍留在备案里。</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="own-sec">
+    <h2 class="own-h2">令牌清单<span class="own-h2n" id="tokCount"></span></h2>
+    <div class="own-tblwrap">
+      <table class="own-tbl" id="tokTbl">
+        <thead><tr>
+          <th>令牌</th><th>给谁</th><th>权限</th><th>前缀</th>
+          <th>生成</th><th>最后使用</th><th class="num">次数</th><th>状态</th><th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="own-sec">
+    <h2 class="own-h2">备案台账<span class="own-h2n">只追加 · 每条带前一条的哈希</span></h2>
+    <div class="own-filters">
+      <select id="fAction">
+        <option value="">全部动作</option>
+        <option value="use">use 使用</option>
+        <option value="issue">issue 生成</option>
+        <option value="revoke">revoke 吊销</option>
+        <option value="deny">deny 拒绝</option>
+        <option value="export">export 导出</option>
+        <option value="ingest">ingest 文档入库</option>
+      </select>
+      <select id="fTid"><option value="">全部令牌</option></select>
+      <span class="own-note" id="ledgerNote"></span>
+    </div>
+    <div class="own-tblwrap">
+      <table class="own-tbl" id="ledgerTbl">
+        <thead><tr>
+          <th class="num">#</th><th>时间</th><th>令牌</th><th>动作</th>
+          <th>谁</th><th>来源</th><th>接口</th><th>说明</th><th>链</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="own-sec">
+    <h2 class="own-h2">文档库<span class="own-h2n">插件从这里把文档推进来</span></h2>
+    <p class="own-note" id="docLine">—</p>
+    <div class="own-tblwrap">
+      <table class="own-tbl" id="docTbl">
+        <thead><tr>
+          <th>标题</th><th>来源</th><th>语言</th><th>密级</th><th>插件</th><th class="num">字数</th><th>入库</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="own-note" style="margin-top:12px">
+      解析 pdf / docx / 字幕 / 网页由独立插件项目做（LQA 方向），本项目只接收归一化后的
+      <code>{title, text, url, lang, level}</code>：<code>POST /api/library/ingest</code>，
+      指纹去重、密级分层、入库留痕都在这一侧。契约见
+      <code>docs/PLUGIN-CONTRACT.md</code>。
+    </p>
+  </section>
+
+  <footer class="own-foot">
+    <p><b>这份台账能证明什么：</b>记录只追加，每条把上一条的哈希一起算进去，所以删一行、
+      改一行、调换两行，后面的链都会断；导出包里带 <code>verify</code> 结果，
+      换一台机器用同样的算法也能重算。</p>
+    <p><b>不能证明什么：</b>它证明「系统内记录未被静默篡改」，不等于司法认定。
+      真要走法律程序，把导出包连同 <code>data/token_ledger.jsonl</code> 一起做一次
+      时间戳/公证，链条就完整了。</p>
+  </footer>
+</div>
+
+<script src="/owner.js"></script>
+</body>
+</html>

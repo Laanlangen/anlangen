@@ -16,6 +16,7 @@ import sys
 import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Optional
 from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -253,9 +254,45 @@ def admin_token() -> str:
     return t
 
 
+def _auth(req, qs) -> Optional[dict]:
+    """令牌即身份：返回这张令牌是谁（owner/operator/viewer），失败返回 None。
+
+    以前只比一个全局字符串，比对完什么都不留。结果是：谁在什么时候用哪个令牌
+    打开了哪个接口，事后一条都查不到——真出事，连「有没有人动过」都说不清。
+    """
+    given = ((qs.get("token") or [""])[0]
+             or (req.headers.get("X-Anlangen-Admin") or "")).strip()
+    if not given:
+        return None
+    try:
+        ident = store.token_check(given, path=getattr(req, "path", ""),
+                                  ip=req.client_address[0],
+                                  ua=req.headers.get("User-Agent") or "")
+    except Exception:
+        ident = None
+    if ident:
+        return ident
+    # 表里没有：可能是老令牌（环境变量/文件存在、还没登记）。登记后再校验一次，
+    # 这样既有部署不用改任何东西就能继续用，同时立刻出现在台账里。
+    try:
+        if secrets.compare_digest(given, admin_token()):
+            store.token_ensure_legacy(admin_token())
+            return store.token_check(given, path=getattr(req, "path", ""),
+                                     ip=req.client_address[0],
+                                     ua=req.headers.get("User-Agent") or "")
+    except Exception:
+        pass
+    return None
+
+
 def _admin_ok(req, qs) -> bool:
-    given = (qs.get("token") or [""])[0] or (req.headers.get("X-Anlangen-Admin") or "")
-    return bool(given) and secrets.compare_digest(given.strip(), admin_token())
+    return _auth(req, qs) is not None
+
+
+def _owner_ok(req, qs) -> Optional[dict]:
+    """只有 owner 能看/改令牌本身：operator 能干活，不能发凭据。"""
+    ident = _auth(req, qs)
+    return ident if ident and ident.get("role") == "owner" else None
 
 
 def _latest_intel() -> int:
@@ -390,6 +427,64 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/enterprise.css":
             self._static("enterprise.css", "text/css; charset=utf-8")
+            return
+        if path in ("/owner", "/owner.html"):
+            self._static("owner.html", "text/html; charset=utf-8")
+            return
+        if path == "/owner.js":
+            self._static("owner.js", "application/javascript; charset=utf-8")
+            return
+        if path == "/owner.css":
+            self._static("owner.css", "text/css; charset=utf-8")
+            return
+        if path == "/api/owner/tokens":
+            # 站主台：令牌清单。只给 owner，operator 能干活但不能看到凭据全貌
+            ident = _owner_ok(self, qs)
+            if not ident:
+                self._json({"error": "需要站主令牌（owner）"}, 403)
+                return
+            self._json({"ok": True, "me": ident, "tokens": store.token_list(),
+                        "verify": store.token_verify()})
+            return
+        if path == "/api/owner/ledger":
+            ident = _owner_ok(self, qs)
+            if not ident:
+                self._json({"error": "需要站主令牌（owner）"}, 403)
+                return
+            limit = int((qs.get("limit") or ["200"])[0])
+            self._json({"ok": True,
+                        "rows": store.token_ledger(limit,
+                                                   (qs.get("tid") or [""])[0],
+                                                   (qs.get("action") or [""])[0]),
+                        "verify": store.token_verify()})
+            return
+        if path == "/api/owner/ledger/export":
+            # 备案包：下载一份可离线校验的 JSON（不含任何明文令牌）
+            ident = _owner_ok(self, qs)
+            if not ident:
+                self._json({"error": "需要站主令牌（owner）"}, 403)
+                return
+            pack = store.token_export()
+            store._ledger_append(ident["tid"], "export", ident["label"] or ident["tid"],
+                                 path="/api/owner/ledger/export", detail="导出备案包")
+            data = json.dumps(pack, ensure_ascii=False, indent=1).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="anlangen-token-ledger.json"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path == "/api/library/docs":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            self._json({"ok": True, "total": store.doc_count(),
+                        "docs": store.doc_list(int((qs.get("limit") or ["50"])[0]),
+                                               (qs.get("level") or [""])[0],
+                                               (qs.get("q") or [""])[0])})
             return
         if path == "/api/enterprise/overview":
             # 企业版数据台是付费面，一律要令牌；不给游客看半张表
@@ -609,6 +704,58 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
         _log_hit(self, "POST " + path)
 
+        if path == "/api/owner/tokens":
+            # 发一张新令牌：明文只回这一次，之后库里只有哈希
+            ident = _owner_ok(self, parse_qs(urlparse(self.path).query))
+            if not ident:
+                self._json({"ok": False, "error": "只有站主令牌（owner）能发令牌"}, 403)
+                return
+            got = store.token_new(body.get("label") or "未命名令牌",
+                                  body.get("org") or "",
+                                  body.get("role") or "operator",
+                                  created_by=ident["tid"],
+                                  note=body.get("note") or "")
+            self._json({"ok": True, **got,
+                        "warn": "明文只显示这一次，关掉就找不回来；丢了只能吊销重发"})
+            return
+        if path == "/api/owner/tokens/revoke":
+            ident = _owner_ok(self, parse_qs(urlparse(self.path).query))
+            if not ident:
+                self._json({"ok": False, "error": "只有站主令牌（owner）能吊销"}, 403)
+                return
+            tid = (body.get("tid") or "").strip()
+            if tid == ident["tid"]:
+                self._json({"ok": False, "error": "不能吊销当前正在用的这张"}, 400)
+                return
+            ok = store.token_revoke(tid, ident["tid"], body.get("reason") or "")
+            self._json({"ok": ok, "tid": tid,
+                        "error": "" if ok else "没有这张令牌，或已吊销"})
+            return
+        if path == "/api/library/ingest":
+            # 文档库「最大接口」：给独立插件项目（LQA/翻译/解析）推文档用。
+            # 本项目不解析 pdf/docx/字幕，只接收已经归一化的 {title,text,url,lang,level}，
+            # 去重、分级、留痕在这里做——两个项目靠这份契约联动，不靠代码耦合。
+            ident = _auth(self, parse_qs(urlparse(self.path).query))
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            docs = body.get("docs") or body.get("items") or []
+            if isinstance(docs, dict):
+                docs = [docs]
+            if not isinstance(docs, list):
+                self._json({"ok": False, "error": "docs 必须是数组"}, 400)
+                return
+            if len(docs) > 5000:
+                self._json({"ok": False, "error": "单次最多 5000 条，请分批"}, 413)
+                return
+            plugin = body.get("plugin") or {}
+            if isinstance(plugin, dict):
+                pname, pver = plugin.get("name") or "", plugin.get("version") or ""
+            else:
+                pname, pver = str(plugin), ""
+            got = store.doc_ingest(docs, pname, pver)
+            self._json({"ok": True, **got, "by": ident["label"] or ident["tid"]})
+            return
         if path == "/api/group/create":
             me = _owner(self)
             if me == "anon":
@@ -1135,7 +1282,15 @@ def main():
     print("=" * 60)
     print(f" 打开 http://127.0.0.1:{PORT}")
     print(f" 站主看板 http://127.0.0.1:{PORT}/admin  （令牌：{admin_token()}）")
+    print(f" 站主台（令牌/备案）http://127.0.0.1:{PORT}/owner")
     print(f" 数据目录：{os.path.join(ROOT, 'data')}")
+    try:
+        # 老令牌登记进台账：否则站主自己那张「总闸」在备案里查不到来处
+        store.token_ensure_legacy(admin_token())
+        print(f" 备案台账：{store.token_verify()['total']} 条，链"
+              f"{'完好' if store.token_verify()['ok'] else '已断（请立刻导出核对）'}")
+    except Exception as e:
+        print(f" 备案台账：初始化失败 {e}")
     if llm.available():
         print(f" 大模型借喻：{llm.status().get('provider')} / {llm.status().get('model')}")
     else:

@@ -13,10 +13,13 @@ export_state()/import_state()，把整库导出成一份 JSON 便于备份与迁
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import secrets
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 from urllib.parse import urlparse
@@ -162,6 +165,69 @@ CREATE TABLE IF NOT EXISTS site_group_items (
     url   TEXT NOT NULL,
     PRIMARY KEY (owner, name, url)
 );
+
+-- 企业令牌：站主的身份就是令牌的身份。
+-- 一张令牌 = 一个可追到人的凭据：谁发的、给谁用、什么时候用过几次、现在还能不能用。
+-- 明文只在生成时回一次，库里只留 sha256 与前 6 位（人工核对用），
+-- 这样「数据库被拿走」不等于「令牌被拿走」。
+CREATE TABLE IF NOT EXISTS enterprise_tokens (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tid        TEXT UNIQUE NOT NULL,
+    label      TEXT,
+    org        TEXT,
+    role       TEXT DEFAULT 'operator',
+    hash       TEXT NOT NULL,
+    prefix     TEXT,
+    created_at TEXT,
+    created_by TEXT,
+    last_used  TEXT,
+    uses       INTEGER DEFAULT 0,
+    status     TEXT DEFAULT 'active',
+    revoked_at TEXT,
+    revoked_by TEXT,
+    note       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tokens_hash ON enterprise_tokens(hash);
+
+-- 备案台账：只追加，不修改。每行带 prev/hash，构成哈希链——
+-- 少一行、改一行、换一行，链都会断，verify 会指出断在第几条。
+-- 「有法律效力」不是靠一句承诺，是靠：记录不可静默篡改 + 可离线独立校验 + 可导出存档。
+CREATE TABLE IF NOT EXISTS token_ledger (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    at     TEXT NOT NULL,
+    tid    TEXT,
+    action TEXT NOT NULL,
+    actor  TEXT,
+    ip     TEXT,
+    path   TEXT,
+    ua     TEXT,
+    detail TEXT,
+    prev   TEXT,
+    hash   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_tid ON token_ledger(tid, id);
+
+-- 文档库：采集链的下游。解析/翻译/质检由独立插件项目做（LQA 方向），
+-- 这里只定义「接口」与落库口径——插件把已经归一化的文档推进来，
+-- 本项目负责去重、分级、留痕。两个项目靠这份契约联动，不靠代码耦合。
+CREATE TABLE IF NOT EXISTS library_docs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    fp          TEXT UNIQUE NOT NULL,
+    title       TEXT,
+    text        TEXT,
+    url         TEXT,
+    source      TEXT,
+    lang        TEXT,
+    level       TEXT DEFAULT 'private',
+    tags        TEXT,
+    published_at TEXT,
+    plugin      TEXT,
+    plugin_ver  TEXT,
+    imported_at TEXT,
+    updated_at  TEXT,
+    words       INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_docs_imported ON library_docs(imported_at);
 """
 
 
@@ -2071,6 +2137,315 @@ class Store:
         if owner is not None:
             out = [r for r in out if (r.get("owner") or "") == owner]
         return out[-limit:]
+
+    # ------------------------------------------------------------ 令牌与备案
+    # 「站主」不是一个界面角色，是一张令牌：谁发的、给谁、什么时候用过、
+    # 现在还能不能用，都在这里。追责要追到点，前提是每一次校验都留痕。
+
+    @staticmethod
+    def _th(plain: str) -> str:
+        return hashlib.sha256(("anlangen::" + (plain or "")).encode("utf-8")).hexdigest()
+
+    def _ledger_path(self) -> str:
+        return os.path.join(os.path.dirname(self.db_path) or ".", "token_ledger.jsonl")
+
+    def _ledger_append(self, tid: str, action: str, actor: str = "",
+                       ip: str = "", path: str = "", ua: str = "",
+                       detail: str = "") -> Dict:
+        """追加一条备案。哈希链：每条把上一条的 hash 一起算进去。
+
+        没有链的日志只能证明「我记了」，有链的日志能证明「我没改过」——
+        删一行、改一行、调换两行，后面每条的 hash 都对不上。
+        """
+        now = datetime.now().isoformat(timespec="seconds")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT hash FROM token_ledger ORDER BY id DESC LIMIT 1").fetchone()
+            prev = (row["hash"] if row else "genesis")
+            body = json.dumps({"at": now, "tid": tid or "", "action": action,
+                               "actor": actor or "", "ip": ip or "", "path": path or "",
+                               "ua": (ua or "")[:200], "detail": detail or "",
+                               "prev": prev},
+                              sort_keys=True, ensure_ascii=False)
+            h = hashlib.sha256(body.encode("utf-8")).hexdigest()
+            self._conn.execute(
+                "INSERT INTO token_ledger(at,tid,action,actor,ip,path,ua,detail,prev,hash)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (now, tid or "", action, actor or "", ip or "", path or "",
+                 (ua or "")[:200], detail or "", prev, h))
+            self._conn.commit()
+        try:
+            with open(self._ledger_path(), "a", encoding="utf-8") as f:
+                f.write(body + "\n")
+        except OSError:
+            pass
+        return {"at": now, "hash": h, "prev": prev}
+
+    def token_ensure_legacy(self, plain: str, org: str = "") -> None:
+        """把环境变量/文件里的老令牌登记进表，成为「站主令牌」。
+
+        不这么做的话，站主自己那张令牌在台账里是不存在的——一个查不到来处的
+        总闸，出事时没法说明是谁在用。
+        """
+        if not plain:
+            return
+        h = self._th(plain)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT tid FROM enterprise_tokens WHERE hash=?", (h,)).fetchone()
+            if row:
+                return
+            self._conn.execute(
+                "INSERT INTO enterprise_tokens(tid,label,org,role,hash,prefix,"
+                "created_at,created_by,note) VALUES(?,?,?,?,?,?,?,?,?)",
+                ("tk_owner", "站主令牌（初始）", org, "owner", h, plain[:4] + "…",
+                 datetime.now().isoformat(timespec="seconds"), "system",
+                 "来自 ANLANGEN_ADMIN_TOKEN 或 data/admin_token.txt；改动前请先在站主台生成新令牌"))
+            self._conn.commit()
+        self._ledger_append("tk_owner", "issue", "system", detail="登记初始站主令牌")
+
+    def token_new(self, label: str, org: str = "", role: str = "operator",
+                  created_by: str = "tk_owner", note: str = "") -> Dict:
+        role = role if role in ("owner", "operator", "viewer") else "operator"
+        plain = "anl_" + secrets.token_urlsafe(18)
+        tid = "tk_" + secrets.token_hex(4)
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO enterprise_tokens(tid,label,org,role,hash,prefix,"
+                "created_at,created_by,note) VALUES(?,?,?,?,?,?,?,?,?)",
+                (tid, (label or "")[:80], (org or "")[:80], role, self._th(plain),
+                 plain[:8] + "…", datetime.now().isoformat(timespec="seconds"),
+                 created_by, (note or "")[:200]))
+            self._conn.commit()
+        self._ledger_append(tid, "issue", created_by, detail="生成令牌 role=%s label=%s" % (role, label))
+        self._write_backup()
+        # 明文只在这里出现一次，之后库里只有哈希
+        return {"tid": tid, "token": plain, "label": label, "org": org,
+                "role": role, "prefix": plain[:8] + "…"}
+
+    def token_list(self) -> List[Dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT tid,label,org,role,prefix,created_at,created_by,last_used,"
+                "uses,status,revoked_at,revoked_by,note FROM enterprise_tokens"
+                " ORDER BY (status='active') DESC, id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def token_revoke(self, tid: str, by: str = "tk_owner", reason: str = "") -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT tid FROM enterprise_tokens WHERE tid=? AND status='active'",
+                (tid,)).fetchone()
+            if not row:
+                return False
+            self._conn.execute(
+                "UPDATE enterprise_tokens SET status='revoked', revoked_at=?, revoked_by=?"
+                " WHERE tid=?",
+                (datetime.now().isoformat(timespec="seconds"), by, tid))
+            self._conn.commit()
+        self._ledger_append(tid, "revoke", by, detail=("吊销：" + (reason or "未写原因"))[:180])
+        self._write_backup()
+        return True
+
+    def token_check(self, plain: str, path: str = "", ip: str = "",
+                    ua: str = "") -> Optional[Dict]:
+        """校验并留痕。成功/失败都记——只记成功的台账，追责时一定会缺那一半。"""
+        plain = (plain or "").strip()
+        if not plain:
+            return None
+        h = self._th(plain)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT tid,label,org,role,status,uses,last_used FROM enterprise_tokens"
+                " WHERE hash=?", (h,)).fetchone()
+        if not row:
+            self._deny_note(ip, path, ua, plain)
+            return None
+        ident = dict(row)
+        if ident["status"] != "active":
+            self._ledger_append(ident["tid"], "deny", ip=ip, path=path, ua=ua,
+                                detail="令牌已吊销")
+            return None
+        now = datetime.now()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE enterprise_tokens SET uses=uses+1, last_used=? WHERE tid=?",
+                (now.isoformat(timespec="seconds"), ident["tid"]))
+            self._conn.commit()
+            last = self._conn.execute(
+                "SELECT at,path FROM token_ledger WHERE tid=? AND action='use'"
+                " ORDER BY id DESC LIMIT 1", (ident["tid"],)).fetchone()
+        # 仪表盘每 30 秒轮询一次，全记会把台账淹掉；同一分钟内同一路径只记一条，
+        # 次数仍累计在令牌上。时间窗外的、换路径的、换动作的，一条不省。
+        same_minute = bool(last and last["path"] == path
+                           and last["at"][:16] == now.isoformat(timespec="seconds")[:16])
+        if not same_minute:
+            self._ledger_append(ident["tid"], "use", ident["label"] or ident["tid"],
+                                ip=ip, path=path, ua=ua)
+        return {"tid": ident["tid"], "label": ident["label"], "org": ident["org"],
+                "role": ident["role"], "legacy": ident["tid"] == "tk_owner"}
+
+    def token_ledger(self, limit: int = 200, tid: str = "", action: str = "") -> List[Dict]:
+        q = "SELECT id,at,tid,action,actor,ip,path,ua,detail,prev,hash FROM token_ledger"
+        where, args = [], []
+        if tid:
+            where.append("tid=?")
+            args.append(tid)
+        if action:
+            where.append("action=?")
+            args.append(action)
+        if where:
+            q += " WHERE " + " AND ".join(where)
+        q += " ORDER BY id DESC LIMIT ?"
+        args.append(max(1, min(2000, int(limit))))
+        with self._lock:
+            rows = self._conn.execute(q, args).fetchall()
+        return [dict(r) for r in rows]
+
+    def token_verify(self) -> Dict:
+        """从头重算整条链。返回断在第几条、以及链头 hash。
+
+        这是「可独立校验」的部分：把导出的 JSON 拿到任何一台机器上，
+        用同样的算法重算，结果一致才说明中间没被动过。
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id,at,tid,action,actor,ip,path,ua,detail,prev,hash"
+                " FROM token_ledger ORDER BY id").fetchall()
+        prev, n, broken = "genesis", 0, None
+        for r in rows:
+            body = json.dumps({"at": r["at"], "tid": r["tid"], "action": r["action"],
+                               "actor": r["actor"], "ip": r["ip"], "path": r["path"],
+                               "ua": r["ua"], "detail": r["detail"], "prev": prev},
+                              sort_keys=True, ensure_ascii=False)
+            h = hashlib.sha256(body.encode("utf-8")).hexdigest()
+            if r["prev"] != prev or h != r["hash"]:
+                broken = {"id": r["id"], "at": r["at"], "expect": h,
+                          "got": r["hash"], "prev_expect": prev, "prev_got": r["prev"]}
+                break
+            prev, n = h, n + 1
+        return {"ok": broken is None, "checked": n, "total": len(rows),
+                "head": prev, "broken": broken}
+
+    def token_export(self) -> Dict:
+        with self._lock:
+            docs = 0
+            try:
+                docs = self._conn.execute("SELECT COUNT(*) c FROM library_docs").fetchone()["c"]
+            except sqlite3.DatabaseError:
+                docs = 0
+        return {"kind": "anlangen-token-ledger",
+                "exported_at": datetime.now().isoformat(timespec="seconds"),
+                "note": "令牌只导出哈希与前缀，不含明文；ledger 用 sha256 链，可离线重算校验",
+                "tokens": self.token_list(),
+                "ledger": list(reversed(self.token_ledger(2000))),
+                "verify": self.token_verify(),
+                "docs_count": docs}
+
+    def _deny_note(self, ip: str, path: str, ua: str, plain: str) -> None:
+        """失败也要记，但限流：同一 IP 每分钟最多留 20 条，防止被刷爆台账。"""
+        now = time.time()
+        with self._lock:
+            win = getattr(self, "_deny_win", None)
+            if win is None:
+                win = self._deny_win = {}
+            arr = [t for t in win.get(ip or "?", []) if now - t < 60]
+            arr.append(now)
+            win[ip or "?"] = arr
+            skip = len(arr) > 20
+        if skip:
+            return
+        self._ledger_append("", "deny", ip=ip, path=path, ua=ua,
+                            detail="未知令牌（前 6 位 %s）" % (plain[:6] + "…"))
+
+    def _write_backup(self) -> None:
+        """落一份可交出去对账的备份（不含明文）。"""
+        p = os.path.join(os.path.dirname(self.db_path) or ".", "tokens_backup.json")
+        try:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(self.token_export(), f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
+    # ------------------------------------------------------------ 文档库（插件入口）
+    def doc_ingest(self, docs: List[Dict], plugin: str = "", version: str = "") -> Dict:
+        """插件把归一化后的文档推进来；这里只做去重、分级、留痕。
+
+        指纹优先用正文 sha256（同一份文件换个文件名也能认出来），
+        没有正文才退到 URL。重复的只更新、不改 id——追责链挂在 id 上。
+        """
+        added = updated = skipped = 0
+        now = datetime.now().isoformat(timespec="seconds")
+        for d in docs or []:
+            if not isinstance(d, dict):
+                skipped += 1
+                continue
+            title = str(d.get("title") or "").strip()[:300]
+            text = str(d.get("text") or d.get("content") or "")
+            url = str(d.get("url") or "").strip()[:600]
+            if not (title or text or url):
+                skipped += 1
+                continue
+            fp = str(d.get("fingerprint") or "").strip()
+            if not fp:
+                seed = text if text else (url or title)
+                fp = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
+            level = d.get("level") if d.get("level") in ("private", "shared") else "private"
+            tags = d.get("tags")
+            tags = ",".join(tags) if isinstance(tags, list) else str(tags or "")
+            row = {"fp": fp, "title": title, "text": text[:200000], "url": url,
+                   "source": str(d.get("source") or d.get("publisher") or "")[:120],
+                   "lang": str(d.get("lang") or "")[:20], "level": level,
+                   "tags": tags[:200], "published_at": str(d.get("published_at") or "")[:40],
+                   "plugin": plugin or str(d.get("plugin") or "")[:80],
+                   "plugin_ver": version or str(d.get("plugin_ver") or "")[:40],
+                   "words": len(text)}
+            with self._lock:
+                cur = self._conn.execute("SELECT id FROM library_docs WHERE fp=?", (fp,)).fetchone()
+                if cur:
+                    self._conn.execute(
+                        "UPDATE library_docs SET title=?,text=?,url=?,source=?,lang=?,"
+                        "level=?,tags=?,published_at=?,plugin=?,plugin_ver=?,updated_at=?,"
+                        "words=? WHERE fp=?",
+                        (row["title"], row["text"], row["url"], row["source"], row["lang"],
+                         row["level"], row["tags"], row["published_at"], row["plugin"],
+                         row["plugin_ver"], now, row["words"], fp))
+                    updated += 1
+                else:
+                    self._conn.execute(
+                        "INSERT INTO library_docs(fp,title,text,url,source,lang,level,tags,"
+                        "published_at,plugin,plugin_ver,imported_at,updated_at,words)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (fp, row["title"], row["text"], row["url"], row["source"], row["lang"],
+                         row["level"], row["tags"], row["published_at"], row["plugin"],
+                         row["plugin_ver"], now, now, row["words"]))
+                    added += 1
+                self._conn.commit()
+        self._ledger_append("", "ingest", plugin or "plugin", path="/api/library/ingest",
+                            detail="文档入库 +%d ~%d / 跳过 %d" % (added, updated, skipped))
+        return {"added": added, "updated": updated, "skipped": skipped,
+                "total": self.doc_count()}
+
+    def doc_count(self) -> int:
+        with self._lock:
+            return self._conn.execute("SELECT COUNT(*) c FROM library_docs").fetchone()["c"]
+
+    def doc_list(self, limit: int = 50, level: str = "", q: str = "") -> List[Dict]:
+        sql = ("SELECT id,title,url,source,lang,level,tags,published_at,plugin,plugin_ver,"
+               "imported_at,words FROM library_docs")
+        where, args = [], []
+        if level:
+            where.append("level=?")
+            args.append(level)
+        if q:
+            where.append("(title LIKE ? OR text LIKE ? OR source LIKE ?)")
+            args += ["%" + q + "%"] * 3
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY id DESC LIMIT ?"
+        args.append(max(1, min(500, int(limit))))
+        with self._lock:
+            return [dict(r) for r in self._conn.execute(sql, args).fetchall()]
 
     def purge(self) -> None:
         """用户删除自己的数据。"""

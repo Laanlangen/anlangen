@@ -83,6 +83,15 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | | ↳ `who` 人员 id 精确筛、`group`：`dispatch`/`read`/`ack`/`deliver`/`collect`/`other`、`limit` 20–600（默认 300） |
 | | ↳ 返回 `rows[{ts,pid,who,what,group,title,project,note,due,progress}]`、`people[].n/dispatch/read/ack/deliver/collect`、`kinds[]`、`total/all`；`people`/`kinds` 是全窗口计数，不随筛选变化；`已读` 含 `确认`（与交付漏斗同口径） |
 | POST | `/api/enterprise/org?token=` | 改组织名 `{name}` → `kv=org_name` |
+| GET | `/owner` | **站主台**：令牌清单、生成/吊销、备案台账、文档库（仅 `owner` 令牌可进） |
+| GET | `/api/owner/tokens` | 令牌清单 + 链校验 `{ok, me, tokens[], verify}`；`operator` 403 |
+| POST | `/api/owner/tokens` | 发令牌 `{label, org?, role?}` → `{tid, token, prefix, warn}`。**明文只回这一次**，库里只存 sha256 |
+| POST | `/api/owner/tokens/revoke` | 吊销 `{tid, reason?}`，立即生效，记录不删（否则无法回溯） |
+| GET | `/api/owner/ledger?limit=&tid=&action=` | 备案台账，倒序；`action`：`use/issue/revoke/deny/export/ingest` |
+| GET | `/api/owner/ledger/export` | 下载备案包（JSON 附件）：令牌（无明文）+ 台账 + `verify` 链校验结果 |
+| POST | `/api/library/ingest` | **文档库插件入口**：`{contract?, plugin{name,version}, docs[]}`；指纹去重、`level` 分层、入库写台账。单批 ≤5000 |
+| GET | `/api/library/docs?limit=&level=&q=` | 文档列表 `{total, docs[]}`（不含正文，避免一次拉爆） |
+| | ↳ 文档形状与插件分工见 `docs/PLUGIN-CONTRACT.md`；解析/翻译/LQA 在独立插件项目里做 |
 | GET | `/api/admin/overview?token=` | 实测指标 + 身份连续性 + 效率估算 |
 | GET | `/api/admin/export?token=&fmt=json\|md\|csv\|html` | 完整导出（html 为单文件离线报告） |
 | POST | `/api/admin/assumptions?token=` | 修改效率估算口径 |

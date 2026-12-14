@@ -1,0 +1,92 @@
+/* anlangen 站主台 —— 和用户端/企业台同一套语汇，密度更接近「账本」：
+   数字等宽、行高紧、不加阴影。这一页的重点不是好看，是「一眼看到异常」。 */
+
+body.own{background:var(--paper);font-size:12px;color:var(--ink)}
+[hidden]{display:none !important}
+.own-wrap{max-width:1180px;margin:0 auto;padding:0 32px 72px}
+
+/* 门禁 */
+.own-gate{max-width:470px;margin:90px auto;padding:0 24px}
+.own-gate-in{border:1px solid var(--line);background:var(--paper-2);padding:26px}
+.own-brand{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:var(--ink-2)}
+.own-brand i{font-style:normal;color:var(--accent);margin:0 4px}
+.own-gate-say{font-size:12px;color:var(--ink-2);margin:12px 0 18px;line-height:1.9}
+.own-gate-say b{color:var(--ink)}
+.own-gate label{display:block;margin-bottom:14px}
+.own-gate label span{display:block;font-size:10px;color:var(--ink-2);letter-spacing:.5px;margin-bottom:5px}
+.own-gate input{width:100%;padding:9px 10px;border:1px solid var(--line);background:var(--paper);
+  font-family:ui-monospace,monospace;font-size:12px;outline:none}
+.own-gate input:focus{border-color:var(--accent)}
+.own-gate-note{font-size:10px;color:var(--ink-2);margin:18px 0 0;padding-top:14px;
+  border-top:1px dashed var(--line);line-height:1.9}
+.own-gate code,.own-foot code,.own-sec code{font-family:ui-monospace,monospace;font-size:11px;
+  background:var(--accent-soft);padding:1px 4px}
+.own-err{font-size:11px;color:var(--alert)}
+
+/* 顶栏 */
+.own-top{display:flex;align-items:flex-end;gap:24px;padding:22px 0 14px;border-bottom:1px solid var(--ink)}
+.own-h1{font-family:var(--serif);font-weight:400;font-size:30px;line-height:1.15;margin:4px 0 0}
+.own-acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.own-acts .mini{font-size:11px;border:1px solid var(--line);background:var(--paper-2);
+  color:var(--ink-2);padding:4px 10px;cursor:pointer;font-family:var(--font)}
+.own-acts .mini:hover{border-color:var(--accent);color:var(--accent)}
+.own-sub{font-size:11px;color:var(--ink-2);margin:10px 0 0;font-variant-numeric:tabular-nums}
+.own-sub b{color:var(--ink-2)}
+.own-sub.bad{color:var(--alert)}
+.own-sub.bad b{color:var(--alert)}
+
+/* 区块 */
+.own-sec{margin-top:34px}
+.own-h2{font-size:12px;font-weight:600;letter-spacing:.3px;margin:0 0 12px;
+  padding-bottom:7px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;gap:10px}
+.own-h2n{font-weight:400;font-size:10px;color:var(--ink-2);letter-spacing:0}
+.own-note{font-size:10px;color:var(--ink-2);line-height:1.8}
+
+/* 生成表单 */
+.own-form{display:grid;grid-template-columns:1.4fr 1.2fr 1fr auto;gap:12px;align-items:end}
+.own-form label{display:block}
+.own-form label span{display:block;font-size:10px;color:var(--ink-2);letter-spacing:.5px;margin-bottom:5px}
+.own-form input,.own-form select{width:100%;padding:8px 9px;border:1px solid var(--line);
+  background:var(--paper-2);font-family:var(--font);font-size:12px;color:var(--ink);outline:none}
+.own-form input:focus,.own-form select:focus{border-color:var(--accent)}
+.own-new{margin-top:14px;border:1px solid var(--accent);background:var(--accent-soft);padding:14px 16px}
+.own-new-k{font-size:10px;color:var(--ink-2);letter-spacing:.5px;margin-bottom:7px}
+.own-new code{display:block;font-family:ui-monospace,monospace;font-size:13px;
+  word-break:break-all;background:none;padding:0;color:var(--ink)}
+.own-new-a{display:flex;gap:10px;align-items:center;margin-top:10px}
+
+/* 表 */
+.own-tblwrap{overflow-x:auto;border:1px solid var(--line);background:var(--paper-2)}
+.own-tbl{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}
+.own-tbl th{text-align:left;font-weight:500;font-size:10px;letter-spacing:.4px;color:var(--ink-2);
+  padding:8px 10px;border-bottom:1px solid var(--ink);white-space:nowrap;background:var(--paper)}
+.own-tbl td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.own-tbl tr:last-child td{border-bottom:none}
+.own-tbl tbody tr:hover{background:var(--accent-soft)}
+.own-tbl .num{text-align:right}
+.own-tbl code{background:none;padding:0;font-size:10.5px}
+.own-tag{display:inline-block;font-size:10px;padding:1px 6px;border:1px solid var(--line);color:var(--ink-2)}
+.own-tag.ok{border-color:var(--accent);color:var(--accent)}
+.own-tag.off{border-color:var(--alert);color:var(--alert)}
+.own-tag.o{border-color:var(--ink);color:var(--ink)}
+.own-mini{font-size:10px;padding:2px 7px;border:1px solid var(--line);background:var(--paper);
+  color:var(--ink-2);cursor:pointer;font-family:var(--font)}
+.own-mini:hover{border-color:var(--alert);color:var(--alert)}
+.own-filters{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.own-filters select{font-family:var(--font);font-size:11px;padding:4px 6px;
+  border:1px solid var(--line);background:var(--paper-2);color:var(--ink)}
+.own-empty{padding:22px 10px;text-align:center;color:var(--ink-2);font-size:11px}
+
+/* 页脚 */
+.own-foot{margin-top:40px;padding-top:18px;border-top:1px dashed var(--line);
+  font-size:10.5px;color:var(--ink-2);line-height:1.9}
+.own-foot p{margin:0 0 8px}
+.own-foot b{color:var(--ink)}
+
+@media (max-width:760px){
+  .own-wrap{padding:0 16px 56px}
+  .own-form{grid-template-columns:1fr}
+  .own-top{flex-wrap:wrap;gap:12px}
+  .own-acts{margin-left:0}
+  .own-h1{font-size:24px}
+}
