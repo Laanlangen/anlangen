@@ -112,19 +112,19 @@
       <button class="primary" id="btnRun">正式采集</button>
       <span class="note" id="llmNote">模型：检测中…</span>
     </div>
-    <p class="note" style="margin-top:10px">关键词一次给 12 个：命中分类就用该分类的词表，没命中就按词面拆词，打任何领域词都不会空；配了模型会再补词义。正式采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页；没圈定信源时会拦下来，不会空跑。关键词框里打两个词停一下，就会调用大模型做借喻补全（用你自己的 Key，不花站主额度；没 Key 时用分类词典/拆词补）。「样例演示」只用内置样例页，不联网、不碰你的信源。</p>
-    <details class="llm-box">
-      <summary>模型接入（可选 · Key 只存你自己的浏览器，不会花站主一分钱）</summary>
+    <p class="note" style="margin-top:10px">关键词由大模型借喻产出（一句话 → 同义说法、具体实体、上位/下位词），分类树负责把词挂到具体赛道上。正式采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页；没圈定信源时会拦下来，不会空跑。关键词框里打两个词停一下，模型就会补一轮（用你自己的 Key，不花站主额度）。<b>这一层没有替代品</b>：分类树再全也是模板，它不会替你想词。「样例演示」只用内置样例页，不联网、不碰你的信源。</p>
+    <details class="llm-box" id="llmBox">
+      <summary>大模型借喻（必需 · Key 只存你自己的浏览器，不花站主一分钱）</summary>
       <div class="row" style="margin-top:12px">
         <label><span>服务商</span><select id="llmProvider"></select></label>
         <label class="wide"><span>你的 API Key</span><input id="llmKey" type="password" placeholder="粘贴你自己的 Key；只写进本机浏览器，服务端不保存"></label>
       </div>
       <div class="actions" style="margin-top:12px">
-        <button id="btnLlmSave">保存并测试</button>
+        <button id="btnLlmSave">保存并实测</button>
         <button id="btnLlmClear">清除</button>
         <span class="note" id="llmSaveNote"></span>
       </div>
-      <p class="note" style="margin-top:8px">不填 Key 也能用：扩展关键词会走内置规则词表，结果是「词面扩展」而不是大模型理解；采集本身从不调用模型，永远零消耗。<b>日程/日报的截图识别</b>若想更准，填一个带视觉能力的 Key（通义 qwen-vl / 智谱 GLM-4V 有免费额度）；不填就走本机 OCR，图片不出你的电脑。</p>
+      <p class="note" style="margin-top:8px">借喻是这个工具的核心，不是加分项：一句自然语言 → 同义说法、具体实体、上下位词，这些只有模型能给；分类树再全也只是模板，它不会替模型想词。<b>Key 只写进你本机浏览器</b>，服务端不保存、不共享，调用花的是你自己的额度。没填 Key 也能采集，但扩词只剩「按词面拆」，那不叫借喻。<b>日程/日报的截图识别</b>若想更准，填一个带视觉能力的 Key（通义 qwen-vl / 智谱 GLM-4V 有免费额度）；不填就走本机 OCR，图片不出你的电脑。</p>
     </details>
     <div class="task-head">
       <span class="task-title">采集任务</span>

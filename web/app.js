@@ -88,13 +88,15 @@ function srcLabel(r) {
     // 分类树只提供坐标：说清「在哪个赛道里扩的词」，别让人以为词是树里抄的
     return '模型：' + (r.model || '已接入') + (r.branch ? ' · 赛道「' + r.branch + '」' : '');
   }
-  if (r.source === 'dict') return '分类词典「' + (r.category || '') + '」（未用模型）';
-  return '未命中分类，按词面拆词（配模型可补词义）';
+  if (r.source === 'dict') {
+    return '未接大模型：按分类「' + (r.category || '') + '」词面兜底，不是借喻';
+  }
+  return '未接大模型：按词面拆分，不是借喻（填 Key 后才有同义/实体/上下位词）';
 }
 function srcShort(r) {
-  if (r.source === 'llm') return '模型扩展';
-  if (r.source === 'dict') return '词典「' + (r.category || '') + '」';
-  return '拆词补全';
+  if (r.source === 'llm') return '模型借喻';
+  if (r.source === 'dict') return '词面兜底·未接模型';
+  return '拆词·未接模型';
 }
 
 /* ---------------- 分类树：板块 › 类别 › 细分 ----------------
@@ -278,20 +280,51 @@ function runBody() {
   if (KWS.length) body.keywords = KWS.map(x => x.w);
   return body;
 }
-/* 反客为主：一句话需求 → 圈定信源内的检索词 */
+/* 反客为主：一句话需求 → 圈定信源内的检索词。
+   借喻是核心能力，不是增强项：模型出不来词时，不能安安静静给一堆词面拆分词，
+   得把「填 Key」这一步直接摆到眼前，填完自动重跑这句。 */
+let LAST_INTENT = '', LLM_PROMPTED = false;
+
+function promptForLlm(r) {
+  const box = $('#llmBox');
+  const note = $('#llmSaveNote');
+  if (note) {
+    note.textContent = '这批是词面兜底，不是借喻。' +
+      (r.hint || '填一个 Key（只存本机浏览器），填完自动重跑这句需求');
+  }
+  if (!myKey() && !LLM_PROMPTED) {
+    LLM_PROMPTED = true;
+    if (box) box.open = true;
+    const inp = $('#llmKey');
+    if (inp) { try { inp.focus(); } catch (e) {} }
+  }
+}
+
+async function expandWith(intent, quiet) {
+  const r = await api('/api/expand', {method:'POST',
+    body:{intent, template: $('#tpl').value, template_id: (CAT_SEL && CAT_SEL.id) || ''}});
+  LAST_INTENT = intent;
+  const kws = r.keywords || [];
+  if (quiet) {
+    const n = addKws(kws, r.source === 'llm');
+    if (n) status(srcShort(r) + ' +' + n + ' 词');
+  } else {
+    KWS = [];
+    addKws(kws, r.source === 'llm');
+    status(srcShort(r) + ' · ' + kws.length + ' 词');
+  }
+  $('#llmNote').textContent = srcLabel(r);
+  if (r.need_llm) promptForLlm(r);
+  return r;
+}
+
 $('#btnExpand').addEventListener('click', async () => {
   const intent = $('#intent').value.trim();
   if (!intent) { status('先写一句需求'); $('#intent').focus(); return; }
   const b = $('#btnExpand'); const old = b.textContent;
   b.disabled = true; b.textContent = '扩展中…';
   try {
-    const r = await api('/api/expand', {method:'POST',
-      body:{intent, template: $('#tpl').value, template_id: (CAT_SEL && CAT_SEL.id) || ''}});
-    const kws = r.keywords || [];
-    KWS = [];
-    addKws(kws, r.source === 'llm');
-    status(srcShort(r) + ' · ' + kws.length + ' 词');
-    $('#llmNote').textContent = srcLabel(r);
+    await expandWith(intent, false);
   } catch (e) {
     $('#result').innerHTML = '<p class="empty">扩展失败：' + esc(e) + '</p>';
     status('扩展失败');
@@ -337,16 +370,8 @@ function addKws(list, isLlm) {
 async function borrowKeywords(text) {
   if (BORROW_BUSY) return;
   BORROW_BUSY = true;
-  try {
-    const r = await api('/api/expand', {method:'POST',
-      body:{intent: text, template: $('#tpl').value || '',
-            template_id: (CAT_SEL && CAT_SEL.id) || ''}});
-    const n = addKws(r.keywords || [], r.source === 'llm');
-    if (!n) return;
-    status(srcShort(r) + ' +' + n + ' 词');
-    const note = $('#llmNote');
-    if (note) note.textContent = srcLabel(r);
-  } catch (e) { /* 静默：补全失败不影响手打 */ }
+  try { await expandWith(text, true); }
+  catch (e) { /* 静默：补全失败不影响手打 */ }
   finally { BORROW_BUSY = false; }
 }
 
@@ -403,35 +428,44 @@ async function loadLlmStatus() {
     } else if (s.available) {
       n.textContent = '模型：站主已配 ' + s.provider + ' / ' + s.model;
     } else {
-      n.textContent = '模型：未填 Key · 走规则词表（零消耗）';
+      // 不能说“零消耗”就完事：没模型的时候扩词只是词面拆分，得让人知道差在哪
+      n.textContent = '模型：未接 · 扩词只是词面拆分（借喻未启用，点下面填 Key）';
     }
   } catch (e) { n.textContent = '模型：未知'; }
 }
 
-/* 模型接入：Key 存在你这台设备的浏览器里，服务端不保存，花的是你自己的额度 */
+/* 模型接入：Key 存在你这台设备的浏览器里，服务端不保存，花的是你自己的额度。
+   「保存并实测」不是存个字符串就算完——真发一次最小请求，返回模型名、耗时和样例词。
+   借喻是必须品，所以这条自检要能证明「它能想出词」，而不是「环境变量非空」。 */
 $('#btnLlmSave').addEventListener('click', async () => {
   const btn = $('#btnLlmSave'); const note = $('#llmSaveNote');
   const key = ($('#llmKey').value || '').trim();
-  if (!key) { note.textContent = '先粘贴 Key'; return; }
+  if (!key) { note.textContent = '先粘贴 Key'; $('#llmKey').focus(); return; }
   localStorage.setItem(LLM_LS, JSON.stringify({key, provider: $('#llmProvider').value}));
   $('#llmKey').value = '';
-  btn.disabled = true; note.textContent = '已存在本机浏览器，正在测试…';
+  btn.disabled = true; note.textContent = '已存在本机浏览器，正在实测模型…';
   try {
-    const r = await api('/api/expand', {method:'POST',
-      body:{intent:'我想找浙江的国土空间规划实习，最好有截止时间', template:'实习'}});
-    if (r.source === 'llm') {
-      note.textContent = '连接成功 · 返回 ' + (r.keywords || []).length + ' 个词（消耗的是你的额度）';
-      $('#kw').value = (r.keywords || []).join(' ');
+    const r = await api('/api/llm/selftest', {method:'POST', body:{}});
+    if (r.ok) {
+      note.textContent = '接通了 · ' + r.model + ' · ' + r.latency_ms + 'ms · 样例词：' +
+        (r.sample || []).join('、');
+      loadLlmStatus();
+      if (LAST_INTENT) {                 // 刚才那句只拿到词面兜底，现在补回真正的借喻
+        note.textContent += ' · 正在重跑刚才的需求…';
+        await expandWith(LAST_INTENT, false);
+        note.textContent += ' 完成';
+      }
     } else {
-      note.textContent = 'Key 已存本地，但调用失败：' + (r.note || '未知原因');
+      note.textContent = 'Key 已存本地，但没接通：' + (r.error || '未知原因');
+      loadLlmStatus();
     }
-    loadLlmStatus();
-  } catch (e) { note.textContent = '测试失败：' + esc(e); }
+  } catch (e) { note.textContent = '实测失败：' + esc(e); }
   finally { btn.disabled = false; }
 });
 $('#btnLlmClear') && $('#btnLlmClear').addEventListener('click', () => {
   localStorage.removeItem(LLM_LS);
-  $('#llmSaveNote').textContent = '已清除本机 Key，恢复规则词表（零消耗）';
+  LLM_PROMPTED = false;
+  $('#llmSaveNote').textContent = '已清除本机 Key：扩词退回词面拆分，借喻停用';
   loadLlmStatus();
 });
 

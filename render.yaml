@@ -13,3 +13,9 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.11"
+      # 大模型借喻是核心能力：线上必须配一个 Key，否则扩词只剩词面拆分。
+      # sync: false 表示值不写进仓库，部署后在 Render 控制台填（DeepSeek / 智谱 / 通义均可）。
+      - key: ANLANGEN_LLM_PROVIDER
+        value: deepseek
+      - key: ANLANGEN_LLM_KEY
+        sync: false

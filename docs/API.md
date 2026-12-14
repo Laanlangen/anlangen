@@ -49,13 +49,15 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/templates` | 模板列表：只取分类目录的叶子（板块/类别没有字段，不能当模板），内置三条只补缺，自定义最后 |
 | | ↳ 返回 `templates[{name,fields,keywords,description}]`、`custom`、`categories`（本次来自目录的条数） |
 | GET | `/api/llm/status` | 当前模型接入状态（provider / model / available） |
-| POST | `/api/expand` | 一句话需求 → 圈定信源内的检索词表 `{intent, template, template_id?}`；返回 `{keywords, source, branch?, category?, note?}` |
+| POST | `/api/expand` | 一句话需求 → 圈定信源内的检索词表 `{intent, template, template_id?}`；返回 `{keywords, source, branch?, need_llm?, category?, note?, hint?}` |
 | | ↳ **顺序固定，不可调换**：先打模型（`llm`）→ 模型不可用/失败才落分类词典（`dict`）→ 再不行拆词（`split`）。词典不参与「优先」 |
+| | ↳ `need_llm: true`：这次不是借喻，只是词面兜底。前端据此展开「填 Key」并把兑现的入口摆出来 |
 | | ↳ `template_id`（分类路径）只作为**赛道坐标**塞进模型提示：告诉模型别跑到别的行业扩词，并给出该枝旧词条作参考；**绝不把这些词条当结果返回** |
-| | ↳ `branch`：本次扩词所用的分类路径（`"D 外贸出海 › 市场准入"`），仅 `source=llm` 时有，前端用来显示「赛道」 |
+| | ↳ `branch`：本次扩词所用的分类路径（`"G 外贸与跨境电商 › G3 报价与合同"`），仅 `source=llm` 时有，前端用来显示「赛道」 |
 | | ↳ `source`：`llm`（模型生成）/ `dict`（命中分类，带 `category` 与 `path`）/ `split`（拆词兜底，永不为空）；最多 12 词；命中父节点时词表并下级 |
 | | ↳ 降级原因分开标注：未配 key 与「配了但调用失败」是两种 note，不混为一谈 |
 | | ↳ 命中规则：节点名/别名出现在需求里 → 命中；需求是节点名的一截 → 命中；需求分词后某段是节点名的一截 → 命中（「跨境电商的支付结算」）。命中的词排在最前 |
+| POST | `/api/llm/selftest` | 实测模型能不能用（BYOK 头或服务端配置）。返回 `{ok, model, latency_ms, sample[], count}`；失败 `{ok:false, error, hint?}`。**存在性检查不算接通**：这里会真的发一次请求 |
 | POST | `/api/run` | 采集请求体里 `template` 可带 `id`（分类路径），服务端按 **id** 取字段模板与词表，同名节点（「环节」「岗位」）不会串枝 |
 | GET | `/api/vision/providers` | 支持「看图」的服务商与默认视觉模型 |
 | POST | `/api/vision/parse` | 截图/文字 → 日程与待办。`{image?, text?, hint?}` + BYOK 头；无 Key 返回 `need_ocr` 让前端本地 OCR 后再传 `text` |

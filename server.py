@@ -866,6 +866,32 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json({"error": "op 需为 add_block/del_block/add_todo/toggle_todo/del_todo"}, 400)
             return
+        if path == "/api/llm/selftest":
+            # 「配了 Key」不等于「能用」：真发一次最小请求，把模型、耗时、样例词拿回来。
+            # 大模型借喻是产品形态而不是增强项，所以这条自检必须是硬的——
+            # 不接受「available=true」这种只证明环境变量非空的答案。
+            byok = {"key": (self.headers.get("X-LLM-Key") or "").strip(),
+                    "provider": (self.headers.get("X-LLM-Provider") or "").strip(),
+                    "model": (self.headers.get("X-LLM-Model") or "").strip()}
+            if not byok["key"] and not llm.available():
+                self._json({"ok": False, "error": "没有可用的模型 Key",
+                            "hint": "关键词借喻只能由模型完成：填一个自己的 Key"
+                                    "（只写进本机浏览器，服务端不保存）"})
+                return
+            t0 = datetime.now()
+            kws = llm.expand_keywords("我想找浙江的国土空间规划实习，最好有截止时间",
+                                      "实习", timeout=12.0,
+                                      override=byok if byok["key"] else None)
+            ms = int((datetime.now() - t0).total_seconds() * 1000)
+            if kws:
+                self._json({"ok": True, "latency_ms": ms, "count": len(kws),
+                            "sample": kws[:5], "byok": bool(byok["key"]),
+                            "model": llm._cfg_with(byok if byok["key"] else None)["model"]})
+            else:
+                self._json({"ok": False, "latency_ms": ms,
+                            "error": "调用失败：Key 无效 / 额度用完 / 网络不通 / 模型名不对",
+                            "model": llm._cfg_with(byok if byok["key"] else None)["model"]})
+            return
         if path == "/api/expand":
             # 反客为主：把一句自然语言需求扩成「在圈定信源里该找什么」的词表
             intent = (body.get("intent") or "").strip()
@@ -894,9 +920,9 @@ class Handler(BaseHTTPRequestHandler):
                     from anlangen.pro import KeywordBorrow
                     kb = KeywordBorrow()
                     self._json({"keywords": kb.expand(intent), "source": kb.source,
-                                "category": kb.category,
-                                "note": "你填的 Key 调用失败（额度/网络/模型名），已降级到"
-                                        "分类词典/拆词"})
+                                "category": kb.category, "need_llm": True,
+                                "note": "你填的 Key 调用失败（额度/网络/模型名）：这次给的是词面兜底，"
+                                        "不是模型借喻；换好 Key 后会自动重跑这一句"})
                 return
             allow, why = _llm_gate(ip) if llm.available() else (False, "")
             kws = None
@@ -921,7 +947,9 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     note = "未配置模型密钥：没命中分类，按词面拆词补全"
                 self._json({"keywords": fallback, "source": kb.source,
-                            "category": kb.category, "note": note})
+                            "category": kb.category, "note": note,
+                            "need_llm": True,
+                            "hint": "以上是词面兜底，不是借喻：同义说法、实体、上下位词只能由模型给出"})
             return
         if path == "/api/vision/parse":
             # 截图 → 日程/待办。两条路：BYOK 视觉模型（花调用者自己的钱），
@@ -1053,12 +1081,25 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    # 重定向到文件/管道时 print 会整块缓冲，启动横幅（尤其「未配置模型」这行）
+    # 会拖到进程退出才出现，线上日志里等于没打。改成行缓冲。
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     print("=" * 60)
     print(f" anlangen v{__version__} · Web 工作台")
     print("=" * 60)
     print(f" 打开 http://127.0.0.1:{PORT}")
     print(f" 站主看板 http://127.0.0.1:{PORT}/admin  （令牌：{admin_token()}）")
     print(f" 数据目录：{os.path.join(ROOT, 'data')}")
+    if llm.available():
+        print(f" 大模型借喻：{llm.status().get('provider')} / {llm.status().get('model')}")
+    else:
+        # 不阻断启动（离线演示仍要能跑），但这句话必须显眼：
+        # 没有模型，关键词只剩词面拆分，那不是这个产品的形态。
+        print(" 大模型借喻：未配置 —— 关键词将退化为词面拆分（不是借喻）")
+        print("             设置 ANLANGEN_LLM_KEY，或在网页「模型接入」里填自己的 Key")
     print(" Ctrl+C 停止")
     print("=" * 60)
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
