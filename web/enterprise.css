@@ -434,3 +434,13 @@ body.ent{background:var(--paper);font-size:12px}
   .chn-tabs button{padding:4px 7px;font-size:10px}
   .chn-tabs button em{display:none}
 }
+
+/* ---------------- 手工推进：机器看不见的环节 ----------------
+   流程可以比五环长，多出来的环没有系统动作，由人点一下「这一环过了」。
+   控件要小、要贴着时间瀑布，否则会被当成另一个功能。 */
+.wf-adv{display:inline-flex;gap:6px;align-items:center;margin:8px 0 0 10px;vertical-align:middle}
+.wf-adv select{font-family:var(--font);font-size:10px;padding:2px 4px;cursor:pointer;
+  border:1px solid var(--line);background:var(--paper-2);color:var(--ink-2);max-width:120px}
+.wf-adv .mini{font-size:10px;padding:2px 8px;border:1px solid var(--line);
+  background:var(--paper);color:var(--ink-2);cursor:pointer;font-family:var(--font)}
+.wf-adv .mini:hover{border-color:var(--accent);color:var(--accent)}

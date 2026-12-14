@@ -134,6 +134,21 @@ CREATE TABLE IF NOT EXISTS group_reads (
     PRIMARY KEY (post_id, person)
 );
 
+-- 责任链上「手工推进」的那一步：真实流程里有机器看不出来的环节
+-- （勘察、会签、采购、自检…）。这些环没有对应的系统动作，
+-- 只能由人点一下「这一环过了」，并把人和时间记下来——否则流程一复杂，
+-- 台账就只能装作只有五环。
+CREATE TABLE IF NOT EXISTS chain_steps (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id INTEGER NOT NULL,
+    stage   TEXT NOT NULL,
+    person  TEXT NOT NULL,
+    who     TEXT,
+    at      TEXT NOT NULL,
+    note    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_chain_steps_post ON chain_steps(post_id);
+
 -- 网站库的「自定义分组」：只影响挑选与视图，不影响采集范围
 CREATE TABLE IF NOT EXISTS site_groups (
     owner      TEXT NOT NULL,
@@ -1217,10 +1232,83 @@ class Store:
             "who": who, "group": group,
         }
 
-    # 一条链的五个环节。定死的是环节，不是人——人是每一环上被记下来的那个
+    # 默认流程：五环。**不是定死的枚举**——spec 可以从 kv 覆盖（阶段增减、改名、改 SLA），
+    # 机器看不出来的环节（勘察/会签/采购/自检）用 chain_steps 手工推进。
+    # 把五环写成常量只是"默认值"，不是"只支持这五种"。
     _CHAIN = (("issue", "下达"), ("claim", "接手"), ("ack", "确认"),
               ("deliver", "交付"), ("accept", "验收"))
     _CHAIN_SLA = {"claim": 1.0, "ack": 1.0, "deliver": 0.0, "accept": 1.0}
+
+    DEFAULT_SPEC = {
+        "name": "默认五环",
+        "stages": [{"id": "issue", "label": "下达", "sla": 0},
+                   {"id": "claim", "label": "接手", "sla": 1},
+                   {"id": "ack", "label": "确认", "sla": 1},
+                   {"id": "deliver", "label": "交付", "sla": 0},
+                   {"id": "accept", "label": "验收", "sla": 1}],
+    }
+
+    def chain_spec(self) -> Dict:
+        """当前流程定义。存 kv（chain_spec），没配就是默认五环。
+
+        自定义示例（施工）：下达 → 勘察 → 报价 → 施工 → 自检 → 交付 → 验收。
+        id 用英文短名，label 随便写；机器认识的四个 id
+        （claim/ack/deliver/accept）会自动填时间和人，其余等手工推进。
+        """
+        raw = self.get_kv("chain_spec", None)
+        if not isinstance(raw, dict) or not isinstance(raw.get("stages"), list):
+            return {"name": self.DEFAULT_SPEC["name"],
+                    "stages": [dict(s) for s in self.DEFAULT_SPEC["stages"]]}
+        seen, stages = set(), []
+        for s in raw["stages"]:
+            if not isinstance(s, dict):
+                continue
+            sid = str(s.get("id") or "").strip()[:24]
+            if not sid or sid in seen:
+                continue
+            seen.add(sid)
+            stages.append({"id": sid,
+                           "label": str(s.get("label") or sid)[:12],
+                           "sla": float(s.get("sla") or 0)})
+        if len(stages) < 2:
+            return {"name": self.DEFAULT_SPEC["name"],
+                    "stages": [dict(s) for s in self.DEFAULT_SPEC["stages"]]}
+        return {"name": str(raw.get("name") or "自定义流程")[:20], "stages": stages}
+
+    def set_chain_spec(self, spec: Dict) -> Dict:
+        """写入流程定义；返回落盘后的样子（前端直接拿它重画台阶）。"""
+        self.put_kv("chain_spec", spec or {})
+        return self.chain_spec()
+
+    def add_chain_step(self, post_id: int, stage: str, person: str,
+                       who: str = "", note: str = "") -> bool:
+        """手工推进一环。这一条是「流程不被判死刑」的关键：
+        机器看不出来的环节，由人点一下，人和时间就留在台账上。"""
+        stage = (stage or "").strip()[:24]
+        if not post_id or not stage or not person:
+            return False
+        with self._lock:
+            cur = self._conn.execute(
+                "SELECT 1 FROM chain_steps WHERE post_id=? AND stage=?",
+                (int(post_id), stage)).fetchone()
+            if cur:                      # 同一环只记一次，重复点不覆盖第一次的责任人
+                return False
+            self._conn.execute(
+                "INSERT INTO chain_steps(post_id, stage, person, who, at, note)"
+                " VALUES(?,?,?,?,?,?)",
+                (int(post_id), stage, person, who or person,
+                 datetime.now().isoformat(timespec="seconds"), (note or "")[:200]))
+            self._conn.commit()
+        return True
+
+    def del_chain_step(self, post_id: int, stage: str) -> bool:
+        """撤掉手工推进（点错了要能退回来，否则人不敢用）。"""
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM chain_steps WHERE post_id=? AND stage=?",
+                (int(post_id), (stage or "").strip()[:24]))
+            self._conn.commit()
+        return cur.rowcount > 0
 
     def enterprise_chain(self, days: int = 30, who: str = "", state: str = "") -> Dict:
         """责任链台账：一条下达 = 一条链，每一环都记到人、记到时间。
@@ -1251,12 +1339,16 @@ class Store:
                 " WHERE p.kind IN ('task','doc') AND p.ts>=?"
                 " ORDER BY p.ts DESC LIMIT 500", (hard,)).fetchall()]
             ids = [r["id"] for r in rows]
-            reads, leads, shown = {}, {}, {}
+            reads, leads, shown, manual = {}, {}, {}, {}
             if ids:
                 q = ("SELECT post_id, person, read_at, ack_at, progress, progress_at"
                      " FROM group_reads WHERE post_id IN (%s)" % ",".join("?" * len(ids)))
                 for r in self._conn.execute(q, ids).fetchall():
                     reads.setdefault(r["post_id"], []).append(dict(r))
+                q2 = ("SELECT post_id, stage, person, who, at, note FROM chain_steps"
+                      " WHERE post_id IN (%s)" % ",".join("?" * len(ids)))
+                for r in self._conn.execute(q2, ids).fetchall():
+                    manual.setdefault(r["post_id"], []).append(dict(r))
             for r in self._conn.execute(
                     "SELECT gid, person, role, shown FROM group_members").fetchall():
                 shown[(r["gid"], r["person"])] = r["shown"] or r["person"]
@@ -1275,6 +1367,13 @@ class Store:
         def gap(a, b):
             x, y = dt(a), dt(b)
             return round(max(0.0, (y - x).total_seconds() / 86400), 2) if x and y else 0.0
+
+        # 流程定义：默认五环，可被 kv 覆盖成任意阶段序列；机器不认识的那些环
+        # 由 chain_steps 手工推进，人和时间一样留痕。
+        spec = self.chain_spec()
+        sids = [s["id"] for s in spec["stages"]]
+        labels = {s["id"]: s["label"] for s in spec["stages"]}
+        slas = {s["id"]: s["sla"] for s in spec["stages"]}
 
         chains = []
         for r in rows:
@@ -1322,6 +1421,13 @@ class Store:
                 if at:
                     marks.append({"stage": st, "pid": src["person"],
                                   "who": name(gid, src["person"]), "at": at})
+            # 手工推进的环：机器看不出来（勘察/会签/自检…），由人点一下记进来。
+            # 跟自动环放在一起按时间排，流程就不会因为「引擎只认五环」而断在半路。
+            for m in manual.get(r["id"], []):
+                marks.append({"stage": m["stage"], "pid": m["person"],
+                              "who": m["who"] or name(gid, m["person"]),
+                              "at": m["at"], "manual": True})
+            marks.sort(key=lambda m: m["at"])
             # 时间必须单调：老数据里可能先有进度后有确认，倒序的那一环丢掉，不编顺序
             clean = [marks[0]]
             for m in marks[1:]:
@@ -1353,6 +1459,14 @@ class Store:
                 cur, accepted, cur_at = "claim", False, claim["read_at"]
             else:
                 cur, accepted, cur_at = "issue", False, r["ts"]
+
+            # 流程对齐：spec 比内建四环长（勘察/会签/自检…）时，当前环要被推到
+            # 最后一个真正发生过的环上；否则加了环节，台账还是只说「停在交付」，
+            # 加出来的台阶就是个摆设。
+            if (not accepted and cur != "accept" and clean
+                    and clean[-1]["stage"] in sids and cur in sids
+                    and sids.index(clean[-1]["stage"]) > sids.index(cur)):
+                cur, cur_at = clean[-1]["stage"], clean[-1]["at"]
 
             steps = []
             now_iso = now.isoformat(timespec="seconds")
@@ -1390,9 +1504,19 @@ class Store:
                          "who": lead["who"] if lead else (r["sender_shown"] or pid_sender),
                          "why": "已验收闭环"}
             else:
-                p = [m for m in clean if m["stage"] == cur][-1]
-                owner = {"pid": p["pid"], "who": p["who"],
-                         "why": ("停在「%s」这一环" % dict(self._CHAIN)[cur])}
+                hit = [m for m in clean if m["stage"] == cur]
+                if hit:
+                    p = hit[-1]
+                    owner = {"pid": p["pid"], "who": p["who"],
+                             "why": ("停在「%s」这一环" % labels.get(cur, cur))}
+                else:
+                    # spec 里排在前面、但还没发生过的环：责任先挂在上一环的人身上，
+                    # 并且说清「这一环没人点」——这才是流程卡住的真实样子
+                    prev = clean[-1] if clean else {"pid": pid_sender,
+                                                    "who": r["sender_shown"] or pid_sender}
+                    owner = {"pid": prev["pid"], "who": prev["who"],
+                             "why": ("「%s」还没推进（等上一环的人点）"
+                                     % labels.get(cur, cur))}
 
             if r["ts"] < since and accepted:
                 continue          # 验收过、又比窗口老：这才是真的结案，不用再占版面
@@ -1402,7 +1526,7 @@ class Store:
                 "kind": r["kind"], "due": (r["due"] or "")[:10],
                 "issued_at": r["ts"], "issued_day": r["ts"][:10],
                 "by": {"pid": pid_sender, "who": r["sender_shown"] or pid_sender},
-                "owner": owner, "stage": cur, "stage_label": dict(self._CHAIN)[cur],
+                "owner": owner, "stage": cur, "stage_label": labels.get(cur, cur),
                 "steps": steps, "progress": progressed, "accepted": accepted,
                 "stall_days": round(max(0.0, (now - (dt(cur_at) or issued)).total_seconds() / 86400), 1),
                 "late_days": late_days, "state": cstate,
@@ -1413,10 +1537,10 @@ class Store:
         for c in chains:
             c["late"] = c["state"] in ("late", "unverified") and c["late_days"] > 0 \
                 or c["state"] == "late"
-            # 环节超时：接手/确认/验收各给 1 天；交付看截止日。常量写在这里，可改
+            # 环节超时：按 spec 里给的 SLA 判（默认接手/确认/验收各 1 天，交付看截止日）
             c["stage_late"] = bool(c["state"] not in ("done", "late_done")
-                                   and c["stage"] in self._CHAIN_SLA
-                                   and c["stall_days"] > self._CHAIN_SLA[c["stage"]])
+                                   and c["stage"] in slas and slas[c["stage"]] > 0
+                                   and c["stall_days"] > slas[c["stage"]])
             c["hot"] = c["late"] or c["stage_late"]
 
         # 人榜：责任按环归人，不按「谁消息多发」归人
@@ -1454,7 +1578,8 @@ class Store:
 
         # 环节瓶颈：这一段平均走多久。老板问「为什么总体慢」，答案基本在这一列
         bottlenecks = []
-        for key, label in self._CHAIN:
+        for st in spec["stages"]:
+            key, label = st["id"], st["label"]
             got = [s for c in chains for s in c["steps"] if s["stage"] == key]
             # 平均停留**含还在卡着的**：只算「走完的」会把 38 天没交付的那条漏掉，
             # 于是「交付 0.5 天」看起来很快——这正是 KPI 骗人的地方
@@ -1519,8 +1644,10 @@ class Store:
         return {
             "window": {"days": days, "since": since,
                        "start": since[:10], "end": now.date().isoformat()},
-            "stages": [{"key": k, "label": v} for k, v in self._CHAIN],
-            "sla": self._CHAIN_SLA,
+            "stages": [{"key": s["id"], "label": s["label"], "sla": s["sla"]}
+                       for s in spec["stages"]],
+            "spec": spec,
+            "sla": slas,
             "chains": sel, "total": len(sel), "all": len(chains),
             "counts": {
                 "all": len(chains), "closed": len(chains) - len(live),

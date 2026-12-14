@@ -409,6 +409,15 @@ class Handler(BaseHTTPRequestHandler):
                 max(1, min(365, days)),
                 (qs.get("who") or [""])[0], (qs.get("state") or [""])[0]))
             return
+        if path == "/api/enterprise/chainspec":
+            # 流程是可以改的：五环只是默认值。真实业务流程更长（勘察/会签/自检…），
+            # 这里让企业自己定义阶段序列，台架按 spec 画，不再被五个环节锁死。
+            if not _admin_ok(self, qs):
+                self._json({"error": "需要企业令牌。见 data/admin_token.txt"}, 403)
+                return
+            self._json({"ok": True, "spec": store.chain_spec(),
+                        "default": store.DEFAULT_SPEC})
+            return
         if path == "/api/enterprise/trace":
             # 动作流水单独开一口：按人/按类都是在服务端筛，前端不用先拿全量再过滤
             if not _admin_ok(self, qs):
@@ -920,9 +929,18 @@ class Handler(BaseHTTPRequestHandler):
                     from anlangen.pro import KeywordBorrow
                     kb = KeywordBorrow()
                     self._json({"keywords": kb.expand(intent), "source": kb.source,
-                                "category": kb.category, "need_llm": True,
-                                "note": "你填的 Key 调用失败（额度/网络/模型名）：这次给的是词面兜底，"
+                                "category": kb.category, "need_llm": True, "degraded": "crash",
+                                "note": "你填的 Key 调用失败（额度/网络/模型名）：这批词是崩溃兜底，"
                                         "不是模型借喻；换好 Key 后会自动重跑这一句"})
+                return
+            # 硬规则：没有模型就**不产出关键词**。
+            # 分类词条只在「模型服务崩溃」时兜底，不能当成正常路径——
+            # 一旦默认降级，用户拿到的词全是表里抄的，借喻这个卖点就没了。
+            if not use_byok and not llm.available():
+                self._json({"keywords": [], "source": "none", "need_llm": True,
+                            "error": "关键词借喻必须由模型完成，当前没有可用的模型",
+                            "hint": "填一个 Key（只存本机浏览器，不花站主钱）后会自动重跑这句；"
+                                    "分类词条只在模型服务崩溃时兜底，不作为正常输出"})
                 return
             allow, why = _llm_gate(ip) if llm.available() else (False, "")
             kws = None
@@ -935,21 +953,16 @@ class Handler(BaseHTTPRequestHandler):
                             "branch": " › ".join(branch["path"]) if branch else "",
                             "used_today": _llm_usage["total"], "daily_cap": _LLM_DAILY_CAP})
             else:
+                # 走到这里只有两种情况：配额挡了、或模型调用失败/超时（服务崩溃态）。
+                # 这时才允许拿分类词条顶一下，并且必须说清「这是崩溃兜底，不是借喻」。
                 from anlangen.pro import KeywordBorrow
                 kb = KeywordBorrow()
                 fallback = kb.expand(intent)
-                if why:
-                    note = why
-                elif llm.available():
-                    note = "模型调用失败或超时，已降级到分类词典/拆词"
-                elif kb.source == "dict":
-                    note = "未配置模型密钥：命中分类「%s」，用该分类的词表" % kb.category
-                else:
-                    note = "未配置模型密钥：没命中分类，按词面拆词补全"
+                note = why or "模型调用失败或超时（服务崩溃态），已用分类词条临时兜底"
                 self._json({"keywords": fallback, "source": kb.source,
                             "category": kb.category, "note": note,
-                            "need_llm": True,
-                            "hint": "以上是词面兜底，不是借喻：同义说法、实体、上下位词只能由模型给出"})
+                            "need_llm": True, "degraded": "crash",
+                            "hint": "这批词来自分类词条，是崩溃时的应急，不是模型解译；恢复后重试"})
             return
         if path == "/api/vision/parse":
             # 截图 → 日程/待办。两条路：BYOK 视觉模型（花调用者自己的钱），
@@ -989,6 +1002,36 @@ class Handler(BaseHTTPRequestHandler):
             store.log_event(_visitor(self), "plan_ocr",
                             f"{got['source']}|b{len(got['blocks'])}|t{len(got['todos'])}")
             self._json(got)
+            return
+        if path == "/api/enterprise/chainspec":
+            # 改流程：提交完整 stages 数组。id 用英文短名（claim/ack/deliver/accept
+            # 是机器能自动填的四个，其余等人工推进），label 随便写。
+            if not _admin_ok(self, parse_qs(urlparse(self.path).query)):
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            spec = store.set_chain_spec({"name": (body.get("name") or "").strip(),
+                                         "stages": body.get("stages") or []})
+            # 换流程是会影响所有人看板口径的事，记一笔，出问题能追到谁改的
+            store.log_event(_visitor(self), "chain_spec",
+                            "|".join(s["id"] for s in spec["stages"])[:120])
+            self._json({"ok": True, "spec": spec})
+            return
+        if path == "/api/enterprise/chain/step":
+            # 手工推进一环：机器看不出来的环节靠这一下留痕（人 + 时间 + 备注）。
+            # op=del 是撤销——点错了要能退，不然没人敢用。
+            if not _admin_ok(self, parse_qs(urlparse(self.path).query)):
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            pid = int(body.get("chain_id") or body.get("post_id") or 0)
+            stage = (body.get("stage") or "").strip()
+            person = (body.get("person") or "").strip()
+            ok = (store.del_chain_step(pid, stage) if (body.get("op") == "del")
+                  else store.add_chain_step(pid, stage, person,
+                                            (body.get("who") or "").strip(),
+                                            (body.get("note") or "").strip()))
+            self._json({"ok": bool(ok), "chain_id": pid, "stage": stage,
+                        "why": "" if ok else ("这一环已经记过" if body.get("op") != "del"
+                                              else "没有可撤的记录")})
             return
         if path == "/api/enterprise/org":
             if not _admin_ok(self, parse_qs(urlparse(self.path).query)):

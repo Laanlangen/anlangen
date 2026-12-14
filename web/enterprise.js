@@ -5,7 +5,9 @@
 const LS = 'anlangen.admin';
 const URL_TOKEN = new URLSearchParams(location.search).get('token') || '';
 let TOKEN = URL_TOKEN || localStorage.getItem(LS) || '';
-let DAYS = 7, DATA = null, TIMER = null;
+let DAYS = (() => {
+  try { return +localStorage.getItem('anlangen.days') || 7; } catch (e) { return 7; }
+})(), DATA = null, TIMER = null;
 let MODE = new URLSearchParams(location.search).get('mode')
   || localStorage.getItem('anlangen.ent.mode') || 'chain';
 const TRACE_QS = new URLSearchParams(location.search);
@@ -143,8 +145,20 @@ function bars(items, keyLabel) {
 }
 
 /* ---------------- 渲染 ---------------- */
+/* 时间窗口条单独画，并且**先于**整页内容画：
+   以前它在 render 的最后一行，前面任何一段（KPI/项目树/风险）抛个错，
+   这条就会被跳过——表现就是「五个天数都在，但点了没反应」。 */
+function renderWins() {
+  const box = $('#wins');
+  if (!box) return;
+  box.innerHTML = [1, 3, 7, 14, 30].map(n =>
+    `<button data-d="${n}" class="${n === DAYS ? 'on' : ''}" aria-pressed="${n === DAYS}">${n} 天</button>`
+  ).join('');
+}
+
 function render(d) {
   DATA = d;
+  renderWins();
   const k = d.kpi, s = d.series, w = d.window;
   $('#orgName').textContent = d.org || '企业数据台';
   $('#sub').textContent = `窗口 ${w.start} → ${w.end}（${w.days} 天）· `
@@ -269,9 +283,6 @@ function render(d) {
   renderCompare(d);
   if (MODE === 'trace') renderTrace();
   if (MODE === 'chain') loadChain();
-
-  $('#wins').innerHTML = [1, 3, 7, 14, 30].map(n =>
-    `<button data-d="${n}" class="${n === DAYS ? 'on' : ''}">${n} 天</button>`).join('');
 }
 
 /* ---------------- 责任链：一条下达一条链 ----------------
@@ -279,8 +290,19 @@ function render(d) {
    数据是服务端算的（/api/enterprise/chain），前端只负责把「卡在谁那」摆到第一眼。 */
 let CH = null, CH_STATE = '', CH_WHO = '';
 
+/* 环节不是写死的五个：默认五环，但企业可以把流程改长（勘察/会签/自检…）。
+   台阶、漏斗、标签全部按后端返回的 spec 画，加环不用改前端。 */
+let SPEC = [];
+let STAGE_ORDER = ['issue', 'claim', 'ack', 'deliver', 'accept'];
 const STAGE_LABEL = { issue: '下达', claim: '接手', ack: '确认', deliver: '交付', accept: '验收' };
-const STAGE_ORDER = ['issue', 'claim', 'ack', 'deliver', 'accept'];
+
+function setSpec(d) {
+  const got = (d && d.stages) || [];
+  if (!got.length) return;
+  SPEC = got.map(s => ({ key: s.key, label: s.label, sla: s.sla }));
+  SPEC.forEach(s => { STAGE_LABEL[s.key] = s.label; });
+  STAGE_ORDER = SPEC.map(s => s.key);
+}
 
 function fmtDays(d) {
   if (d == null) return '—';
@@ -326,7 +348,7 @@ function chainCard(c) {
     ? '<span class="chn-badge hot">逾期 ' + fmtDays(c.late_days) + '</span>'
     : c.state === 'unverified'
       ? '<span class="chn-badge wait">交付待验收 ' + fmtDays(c.stall_days) + '</span>'
-      : c.stage === 'issue'
+      : c.stage === STAGE_ORDER[0]
         ? '<span class="chn-badge wait">没人接手 ' + fmtDays(c.stall_days) + '</span>'
         : c.state === 'late_done'
           ? '<span class="chn-badge">逾期后闭环 ' + fmtDays(c.late_days) + '</span>'
@@ -343,6 +365,16 @@ function chainCard(c) {
       '<span class="wf-w">' + esc(s.who) + ' · ' + hm(s.at) + '</span></div>';
   }).join('');
 
+  // 未走的环手工推进：勘察、会签、自检这些机器看不出来的步骤，靠这一下留痕。
+  const pending = SPEC.filter(s => !by[s.key]);
+  const adv = (c.accepted || !pending.length) ? '' :
+    '<span class="wf-adv">' +
+      '<select data-advsel="' + c.id + '">' +
+        pending.map(s => '<option value="' + s.key + '">' + esc(s.label) + '</option>').join('') +
+      '</select>' +
+      '<button class="mini" data-adv="' + c.id + '">这一环过了</button>' +
+    '</span>';
+
   return '<div class="chn-item' + (c.hot ? ' hot' : '') + '" data-id="' + c.id + '">' +
     '<div class="chn-row">' +
       '<div class="chn-main">' +
@@ -356,7 +388,7 @@ function chainCard(c) {
         '<span class="chn-due">' + (c.due ? '截止 ' + esc(c.due.slice(5)) : '未设截止') + '</span>' +
       '</div>' +
     '</div>' +
-    '<div class="chn-det">' + wf +
+    '<div class="chn-det">' + wf + adv +
       '<button class="mini chn-cp" data-id="' + c.id + '">复制这条链（发给他）</button>' +
       '<p class="chn-why">承诺 ' + (c.due ? esc(c.due) : '未定') + '；' +
         (c.late_days > 0 ? '已压 ' + fmtDays(c.late_days) : '未逾期') + '；' +
@@ -368,6 +400,7 @@ function chainCard(c) {
 
 function renderChain() {
   const d = CH;
+  setSpec(d);
   if (!d) return;
   const k = d.counts;
 
@@ -642,7 +675,47 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('#wins button');
   if (!b) return;
   DAYS = +b.dataset.d || 7;
+  try { localStorage.setItem('anlangen.days', String(DAYS)); } catch (err) { /* 隐私模式 */ }
+  renderWins();            // 先给反馈，不等接口回来
   refresh(false);
+});
+
+/* 手工推进一环。企业台没有登录态，所以「谁点的」由本机记一个名字：
+   这一环必须落到人头上，否则手工推进就成了刷进度，追责时查无此人。 */
+function entWho() {
+  let w = '';
+  try { w = localStorage.getItem('anlangen.ent.who') || ''; } catch (e) { /* 隐私模式 */ }
+  if (!w) {
+    w = (window.prompt('手工推进要记到人头上——填一下你的名字（只存本机）') || '').trim();
+    if (w) { try { localStorage.setItem('anlangen.ent.who', w); } catch (e) { /* 忽略 */ } }
+  }
+  return w;
+}
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest && e.target.closest('[data-adv]');
+  if (!b) return;
+  const id = +b.dataset.adv;
+  const sel = document.querySelector('[data-advsel="' + id + '"]');
+  const stage = sel && sel.value;
+  if (!stage) return;
+  const who = entWho();
+  if (!who) return;
+  b.disabled = true;
+  const old = b.textContent;
+  b.textContent = '记入…';
+  try {
+    const r = await fetch('/api/enterprise/chain/step?token=' + encodeURIComponent(TOKEN), {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({chain_id: id, stage, person: who, who})
+    });
+    const j = await r.json();
+    if (!j.ok) { b.textContent = j.why || '没记上'; b.disabled = false; return; }
+    await loadChain();
+  } catch (err) {
+    b.textContent = '失败'; b.disabled = false;
+    setTimeout(() => { b.textContent = old; }, 1500);
+  }
 });
 
 $('#btnEnter').addEventListener('click', async () => {

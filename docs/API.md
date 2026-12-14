@@ -54,7 +54,8 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | | ↳ `need_llm: true`：这次不是借喻，只是词面兜底。前端据此展开「填 Key」并把兑现的入口摆出来 |
 | | ↳ `template_id`（分类路径）只作为**赛道坐标**塞进模型提示：告诉模型别跑到别的行业扩词，并给出该枝旧词条作参考；**绝不把这些词条当结果返回** |
 | | ↳ `branch`：本次扩词所用的分类路径（`"G 外贸与跨境电商 › G3 报价与合同"`），仅 `source=llm` 时有，前端用来显示「赛道」 |
-| | ↳ `source`：`llm`（模型生成）/ `dict`（命中分类，带 `category` 与 `path`）/ `split`（拆词兜底，永不为空）；最多 12 词；命中父节点时词表并下级 |
+| | ↳ `source`：`llm`（模型生成）/ `none`（**没有模型、不产出词**）/ `dict`（模型崩溃时用分类词条兜底）/ `split`（词面拆分，同为崩溃兜底）；最多 12 词；命中父节点时词表并下级 |
+| | ↳ `degraded: "crash"`：只有模型调用失败/超时时才会出现，表示这批词是应急的，不是借喻 |
 | | ↳ 降级原因分开标注：未配 key 与「配了但调用失败」是两种 note，不混为一谈 |
 | | ↳ 命中规则：节点名/别名出现在需求里 → 命中；需求是节点名的一截 → 命中；需求分词后某段是节点名的一截 → 命中（「跨境电商的支付结算」）。命中的词排在最前 |
 | POST | `/api/llm/selftest` | 实测模型能不能用（BYOK 头或服务端配置）。返回 `{ok, model, latency_ms, sample[], count}`；失败 `{ok:false, error, hint?}`。**存在性检查不算接通**：这里会真的发一次请求 |
@@ -75,6 +76,9 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | | ↳ `stage`：`issue`/`claim`/`ack`/`deliver`/`accept`；`state`：`open`/`late`/`unverified`/`done`/`late_done` |
 | | ↳ 另有 `counts{all,closed,open,late,unclaimed,unverified,late_days,aged}`、`people[]`（在手/逾期/已压/最久卡住/平均接手/平均交付/已闭环）、`bottlenecks[]`（各环平均停留，**含还在卡着的**，另给 `done_avg`）、`narrative[]` |
 | | ↳ 口径：没人接手 → 责任回到发布人；交付未验收 → 责任在组长；已验收且早于窗口的链不再返回（未闭环的再老也返回，标 `aged`）；各环 `days` 之和 = 从下达到现在 |
+| GET | `/api/enterprise/chainspec?token=` | 当前流程定义 `{spec{name,stages[{id,label,sla}]}, default}`。**环节不是写死的五个** |
+| POST | `/api/enterprise/chainspec?token=` | 改流程 `{name, stages[]}`：阶段可增减、改名、改 SLA。`claim/ack/deliver/accept` 由机器自动填人填时间，其余等手工推进；少于 2 环或 id 重复的 spec 会被拒绝/去重，坏 spec 回落默认五环 |
+| POST | `/api/enterprise/chain/step?token=` | 手工推进一环 `{chain_id, stage, person, who?, note?, op?}`；`op=del` 撤销。同一环只记一次（重复点不覆盖第一责任人）。返回 `{ok, chain_id, stage, why?}` |
 | GET | `/api/enterprise/trace?days=&who=&group=&limit=&token=` | 动作流水全量查询（追踪模式专用） |
 | | ↳ `who` 人员 id 精确筛、`group`：`dispatch`/`read`/`ack`/`deliver`/`collect`/`other`、`limit` 20–600（默认 300） |
 | | ↳ 返回 `rows[{ts,pid,who,what,group,title,project,note,due,progress}]`、`people[].n/dispatch/read/ack/deliver/collect`、`kinds[]`、`total/all`；`people`/`kinds` 是全窗口计数，不随筛选变化；`已读` 含 `确认`（与交付漏斗同口径） |

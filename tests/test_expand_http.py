@@ -63,14 +63,26 @@ class ExpandHttpTest(unittest.TestCase):
         self._env.stop()
         llm._cache.clear()
 
-    # ---- 没有模型时，接口必须承认「这不是借喻」 ---------------------------
-    def test_degraded_response_declares_need_llm(self):
+    # ---- 没有模型：不给词，也不许拿分类树顶 ---------------------------------
+    def test_no_model_returns_no_keywords(self):
         got = _post_json(self.port, "/api/expand",
                          {"intent": "考研怎么选学校", "template": "实习"})
-        self.assertNotEqual(got.get("source"), "llm")
-        self.assertTrue(got.get("need_llm"), "降级必须显式标注，不能让人以为扩过词")
+        self.assertEqual(got.get("source"), "none")
+        self.assertTrue(got.get("need_llm"))
+        self.assertEqual(got.get("keywords") or [], [],
+                         "没有模型时不许拿分类词条冒充借喻结果")
         self.assertTrue(got.get("hint"))
-        self.assertTrue(got.get("keywords"))
+
+    # ---- 模型崩溃（调用失败）：才允许分类词条兜底，且必须标明 --------------
+    def test_crash_fallback_is_labelled(self):
+        with mock.patch.object(llm, "_post",
+                              side_effect=urllib.error.URLError("boom")):
+            got = _post_json(self.port, "/api/expand",
+                             {"intent": "考研怎么选学校", "template": "实习"},
+                             {"X-LLM-Key": "sk-test", "X-LLM-Provider": "deepseek"})
+        self.assertIn(got.get("source"), ("dict", "split"))
+        self.assertEqual(got.get("degraded"), "crash")
+        self.assertTrue(got.get("keywords"), "崩溃兜底至少给点能用的词")
 
     # ---- 有模型时，接口给的是模型生成的词 ---------------------------------
     def test_byok_response_is_llm(self):

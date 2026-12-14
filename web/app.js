@@ -88,15 +88,19 @@ function srcLabel(r) {
     // 分类树只提供坐标：说清「在哪个赛道里扩的词」，别让人以为词是树里抄的
     return '模型：' + (r.model || '已接入') + (r.branch ? ' · 赛道「' + r.branch + '」' : '');
   }
-  if (r.source === 'dict') {
-    return '未接大模型：按分类「' + (r.category || '') + '」词面兜底，不是借喻';
+  if (r.source === 'none') {
+    return '未接大模型：没有生成关键词（借喻是必须项，点下面填 Key）';
   }
-  return '未接大模型：按词面拆分，不是借喻（填 Key 后才有同义/实体/上下位词）';
+  if (r.source === 'dict') {
+    return '模型崩溃兜底：分类「' + (r.category || '') + '」词条，不是借喻';
+  }
+  return '模型崩溃兜底：词面拆分，不是借喻';
 }
 function srcShort(r) {
   if (r.source === 'llm') return '模型借喻';
-  if (r.source === 'dict') return '词面兜底·未接模型';
-  return '拆词·未接模型';
+  if (r.source === 'none') return '未接模型';
+  if (r.source === 'dict') return '崩溃兜底·分类词条';
+  return '崩溃兜底·拆词';
 }
 
 /* ---------------- 分类树：板块 › 类别 › 细分 ----------------
@@ -305,6 +309,13 @@ async function expandWith(intent, quiet) {
     body:{intent, template: $('#tpl').value, template_id: (CAT_SEL && CAT_SEL.id) || ''}});
   LAST_INTENT = intent;
   const kws = r.keywords || [];
+  if (r.source === 'none' || (!kws.length && r.need_llm)) {
+    // 没有模型就不给词：不清空你已经打的，也不拿分类词条冒充借喻
+    status('未接模型 · 没有生成词');
+    $('#llmNote').textContent = srcLabel(r);
+    promptForLlm(r);
+    return r;
+  }
   if (quiet) {
     const n = addKws(kws, r.source === 'llm');
     if (n) status(srcShort(r) + ' +' + n + ' 词');
