@@ -224,7 +224,9 @@ class Store:
     def _ensure_group_columns(self) -> None:
         """小组是后加的：老库要补列，不能让人重建库。"""
         want = {"groups": {"project": "TEXT", "share_pool": "INTEGER DEFAULT 0"},
-                "group_reads": {"progress": "INTEGER DEFAULT 0"}}
+                # progress_at：进度是什么时候改的。原来只有 read_at（第一次打开），
+                # 拿它当交付时间会把人「打开」的时间算成「交付」的时间，责任链就是假的
+                "group_reads": {"progress": "INTEGER DEFAULT 0", "progress_at": "TEXT"}}
         with self._lock:
             for table, cols in want.items():
                 have = {r["name"] for r in self._conn.execute(
@@ -817,10 +819,12 @@ class Store:
             if not mem:
                 return {"ok": False, "error": "你不在这个小组里"}
             self._conn.execute(
-                "INSERT INTO group_reads(post_id,person,read_at,progress) VALUES(?,?,?,?)"
+                "INSERT INTO group_reads(post_id,person,read_at,progress,progress_at)"
+                " VALUES(?,?,?,?,?)"
                 " ON CONFLICT(post_id,person) DO UPDATE SET"
-                " read_at=COALESCE(group_reads.read_at,excluded.read_at), progress=excluded.progress",
-                (post_id, person, now, pct))
+                " read_at=COALESCE(group_reads.read_at,excluded.read_at),"
+                " progress=excluded.progress, progress_at=excluded.progress_at",
+                (post_id, person, now, pct, now))
             self._conn.commit()
         return {"ok": True, "progress": pct}
 
@@ -1211,6 +1215,323 @@ class Store:
             "people": sorted(people.values(), key=lambda p: (-p["n"], p["who"])),
             "kinds": [{"g": g, "label": lb, "n": kinds[g]} for g, lb in self._TRACE_GROUPS],
             "who": who, "group": group,
+        }
+
+    # 一条链的五个环节。定死的是环节，不是人——人是每一环上被记下来的那个
+    _CHAIN = (("issue", "下达"), ("claim", "接手"), ("ack", "确认"),
+              ("deliver", "交付"), ("accept", "验收"))
+    _CHAIN_SLA = {"claim": 1.0, "ack": 1.0, "deliver": 0.0, "accept": 1.0}
+
+    def enterprise_chain(self, days: int = 30, who: str = "", state: str = "") -> Dict:
+        """责任链台账：一条下达 = 一条链，每一环都记到人、记到时间。
+
+        跟 IM 的分别不在界面，在数据结构：IM 记「消息」，这里记「承诺」。所以
+        - 每一环有**责任人**：谁接手、谁确认、谁交付、谁验收；没人接手时责任回到发布人。
+        - 每一环有**停留时长**：下一个动作的时间减这一环的时间；没等到就等于「卡了多久」。
+        - 未闭环的链**不随窗口过期**：45 天前发的、到现在没交付的，照样排在最上面。
+          窗口只决定「新下达算不算进来」，不决定旧账能不能被看见。
+
+        who / state 在服务端筛（和追踪页同一个理由：前端拿全量再过滤，200 条之后的人筛不出来）。
+        """
+        days = max(1, min(365, 30 if days is None else int(days)))
+        now = datetime.now()
+        since = (now - timedelta(days=days)).isoformat(timespec="seconds")
+        # 数据库层只看一年，窗口在 Python 里断：因为「已交付未验收」不算闭环，
+        # 它不能跟着窗口滑走——那批单子正是要追的
+        hard = (now - timedelta(days=max(365, days))).isoformat(timespec="seconds")
+        with self._lock:
+            rows = [dict(r) for r in self._conn.execute(
+                "SELECT p.id AS id, p.gid AS gid, p.ts AS ts, p.sender AS sender,"
+                " p.sender_name AS sender_name, p.kind AS kind, p.title AS title,"
+                " p.due AS due, p.ref AS ref,"
+                " COALESCE(g.project, g.name, '') AS project,"
+                " COALESCE(m.shown, p.sender_name, p.sender) AS sender_shown"
+                " FROM group_posts p LEFT JOIN groups g ON g.gid=p.gid"
+                " LEFT JOIN group_members m ON m.person=p.sender AND m.gid=p.gid"
+                " WHERE p.kind IN ('task','doc') AND p.ts>=?"
+                " ORDER BY p.ts DESC LIMIT 500", (hard,)).fetchall()]
+            ids = [r["id"] for r in rows]
+            reads, leads, shown = {}, {}, {}
+            if ids:
+                q = ("SELECT post_id, person, read_at, ack_at, progress, progress_at"
+                     " FROM group_reads WHERE post_id IN (%s)" % ",".join("?" * len(ids)))
+                for r in self._conn.execute(q, ids).fetchall():
+                    reads.setdefault(r["post_id"], []).append(dict(r))
+            for r in self._conn.execute(
+                    "SELECT gid, person, role, shown FROM group_members").fetchall():
+                shown[(r["gid"], r["person"])] = r["shown"] or r["person"]
+                if r["role"] == "lead":
+                    leads[r["gid"]] = {"pid": r["person"], "who": r["shown"] or r["person"]}
+
+        def name(gid, pid):
+            return shown.get((gid, pid)) or pid
+
+        def dt(s):
+            try:
+                return datetime.fromisoformat(s)
+            except (TypeError, ValueError):
+                return None
+
+        def gap(a, b):
+            x, y = dt(a), dt(b)
+            return round(max(0.0, (y - x).total_seconds() / 86400), 2) if x and y else 0.0
+
+        chains = []
+        for r in rows:
+            gid, pid_sender = r["gid"], r["sender"]
+            issued = dt(r["ts"])
+            if not issued:
+                continue
+            mine = [x for x in reads.get(r["id"], []) if x["person"] != pid_sender]
+
+            # 接手 = 第一个打开的人。广播给全组时，「谁先点开」就是事实上谁接了单
+            claim = None
+            for x in sorted(mine, key=lambda y: (y["read_at"] or "~", -1 if y["ack_at"] else 0)):
+                if x["read_at"]:
+                    claim = x
+                    break
+            ack = None
+            if claim:
+                same = [x for x in mine if x["person"] == claim["person"] and x["ack_at"]]
+                ack = same[0] if same else None
+            # 谁最后动过这一步：责任人不是「第一个打开的人」，是「最后接过手的人」
+            worked = [x for x in mine if (x.get("progress") or 0) > 0 and x.get("progress_at")]
+            lastwork = max(worked, key=lambda y: y["progress_at"]) if worked else None
+            # 交付 = 有人做到 100%。时间取 progress_at，不是第一次打开的时间
+            done = [x for x in mine if (x.get("progress") or 0) >= 100 and x.get("progress_at")]
+            deliver = min(done, key=lambda y: y["progress_at"]) if done else None
+            # 验收 = 组长在交付之后的动作
+            accept = None
+            lead = leads.get(gid)
+            if deliver and lead:
+                acts = [x for x in reads.get(r["id"], []) if x["person"] == lead["pid"]
+                        and (x["ack_at"] or x["read_at"])
+                        and (x["ack_at"] or x["read_at"]) > deliver["progress_at"]]
+                if acts:
+                    a = min(acts, key=lambda y: y["ack_at"] or y["read_at"])
+                    accept = {"person": lead["pid"], "at": a["ack_at"] or a["read_at"]}
+
+            due = dt(r["due"]) if r["due"] else None
+            marks = [{"stage": "issue", "pid": pid_sender,
+                      "who": r["sender_shown"] or pid_sender, "at": r["ts"]}]
+            for st, src in (("claim", claim), ("ack", ack), ("deliver", deliver), ("accept", accept)):
+                if not src:
+                    continue
+                at = src.get("read_at") if st == "claim" else src.get("ack_at") if st == "ack" \
+                    else src.get("progress_at") if st == "deliver" else src.get("at")
+                if at:
+                    marks.append({"stage": st, "pid": src["person"],
+                                  "who": name(gid, src["person"]), "at": at})
+            # 时间必须单调：老数据里可能先有进度后有确认，倒序的那一环丢掉，不编顺序
+            clean = [marks[0]]
+            for m in marks[1:]:
+                if m["at"] >= clean[-1]["at"]:
+                    clean.append(m)
+
+            # 停在哪一环：交付了但组长没看 = 卡在验收；已交付未验收的链，责任不在干活的人身上
+            if deliver:
+                cur = "accept"
+                accepted = bool(accept)
+                cur_at = accept["at"] if accept else deliver["progress_at"]
+                if not any(m["stage"] == "deliver" for m in clean):
+                    clean.append({"stage": "deliver", "pid": deliver["person"],
+                                  "who": name(gid, deliver["person"]),
+                                  "at": deliver["progress_at"]})
+                if not accepted and lead:
+                    # 交付了但组长还没看：这一格要站着人，否则「待验收」只写在角标上，
+                    # 台阶上却显示交付还没走完，读起来是两个故事
+                    clean.append({"stage": "accept", "pid": lead["pid"],
+                                  "who": lead["who"], "at": cur_at})
+            elif lastwork or ack:
+                # 已经认领/确认/做了一部分，但没交出来：这一环就是「交付」，人=最后动的人
+                cur, accepted = "deliver", False
+                right = lastwork or ack
+                cur_at = right.get("progress_at") or right.get("ack_at")
+                clean.append({"stage": "deliver", "pid": right["person"],
+                              "who": name(gid, right["person"]), "at": cur_at})
+            elif claim:
+                cur, accepted, cur_at = "claim", False, claim["read_at"]
+            else:
+                cur, accepted, cur_at = "issue", False, r["ts"]
+
+            steps = []
+            now_iso = now.isoformat(timespec="seconds")
+            for i, m in enumerate(clean):
+                # 最后一格还没走完：停留算到「现在」，不是算到它自己开始的那一刻（那会永远显示 0）
+                end = (clean[i + 1]["at"] if i + 1 < len(clean)
+                       else (cur_at if accepted else now_iso))
+                steps.append({"stage": m["stage"], "who": m["who"], "pid": m["pid"],
+                              "at": m["at"], "days": gap(m["at"], end),
+                              # 已验收的链没有「当前这一格」，整条都算走完
+                              "open": i + 1 == len(clean) and not accepted})
+
+            if accepted and deliver and accept:
+                for st in steps:
+                    if st["stage"] == "accept":
+                        st["days"] = gap(deliver["progress_at"], accept["at"])
+
+            progressed = max([(x.get("progress") or 0) for x in reads.get(r["id"], [])] or [0])
+            base = dt(deliver["progress_at"]) if deliver else now
+            late_days = round(max(0.0, (base - due).total_seconds() / 86400), 1) if due else 0.0
+            if deliver:
+                cstate = ("late_done" if late_days > 0 else "done") if accepted else "unverified"
+            else:
+                cstate = "late" if late_days > 0 else "open"
+
+            # 这一环现在该谁动。没人接手时责任回到发布人：单子发了没指人、也没人接，
+            # 那是派活的问题，不是组员的问题——这条是这套台账跟「已读未读」最大的差别
+            if cur == "issue":
+                owner = {"pid": pid_sender, "who": r["sender_shown"] or pid_sender,
+                         "why": "发出去没人接手"}
+            elif cur == "accept" and not accepted:
+                owner = {"pid": lead["pid"], "who": lead["who"], "why": "交付了没人验收"}
+            elif accepted:
+                owner = {"pid": lead["pid"] if lead else pid_sender,
+                         "who": lead["who"] if lead else (r["sender_shown"] or pid_sender),
+                         "why": "已验收闭环"}
+            else:
+                p = [m for m in clean if m["stage"] == cur][-1]
+                owner = {"pid": p["pid"], "who": p["who"],
+                         "why": ("停在「%s」这一环" % dict(self._CHAIN)[cur])}
+
+            if r["ts"] < since and accepted:
+                continue          # 验收过、又比窗口老：这才是真的结案，不用再占版面
+
+            chains.append({
+                "id": r["id"], "gid": gid, "project": r["project"], "title": r["title"],
+                "kind": r["kind"], "due": (r["due"] or "")[:10],
+                "issued_at": r["ts"], "issued_day": r["ts"][:10],
+                "by": {"pid": pid_sender, "who": r["sender_shown"] or pid_sender},
+                "owner": owner, "stage": cur, "stage_label": dict(self._CHAIN)[cur],
+                "steps": steps, "progress": progressed, "accepted": accepted,
+                "stall_days": round(max(0.0, (now - (dt(cur_at) or issued)).total_seconds() / 86400), 1),
+                "late_days": late_days, "state": cstate,
+                "delivered_at": deliver["progress_at"] if deliver else "",
+                "aged": r["ts"] < since,          # 比窗口还老、仍没闭环
+            })
+
+        for c in chains:
+            c["late"] = c["state"] in ("late", "unverified") and c["late_days"] > 0 \
+                or c["state"] == "late"
+            # 环节超时：接手/确认/验收各给 1 天；交付看截止日。常量写在这里，可改
+            c["stage_late"] = bool(c["state"] not in ("done", "late_done")
+                                   and c["stage"] in self._CHAIN_SLA
+                                   and c["stall_days"] > self._CHAIN_SLA[c["stage"]])
+            c["hot"] = c["late"] or c["stage_late"]
+
+        # 人榜：责任按环归人，不按「谁消息多发」归人
+        people = {}
+        for c in chains:
+            o = c["owner"]
+            p = people.get(o["pid"]) or people.setdefault(o["pid"], {
+                "pid": o["pid"], "who": o["who"], "open": 0, "late": 0,
+                "late_days": 0.0, "stuck": 0.0, "unverified": 0, "closed": 0,
+                "claim_days": [], "deliver_days": []})
+            if c["state"] in ("done", "late_done"):
+                p["closed"] += 1
+            else:
+                p["open"] += 1
+                if c["state"] == "late":
+                    p["late"] += 1
+                    p["late_days"] = round(p["late_days"] + c["late_days"], 1)
+                if c["stage"] == "accept":
+                    p["unverified"] += 1
+                p["stuck"] = round(max(p["stuck"], c["stall_days"]), 1)
+        for c in chains:
+            by = {s["stage"]: s for s in c["steps"]}
+            for st, key in (("claim", "claim_days"), ("deliver", "deliver_days")):
+                s = by.get(st)
+                if s and not s["open"] and s["days"] > 0 and s["pid"] in people:
+                    people[s["pid"]][key].append(s["days"])
+        plist = []
+        for p in people.values():
+            cd, dd = p.pop("claim_days"), p.pop("deliver_days")
+            p["claim_avg"] = round(sum(cd) / len(cd), 1) if cd else None
+            p["deliver_avg"] = round(sum(dd) / len(dd), 1) if dd else None
+            p["load"] = round(p["open"] + p["late"] * 1.5 + p["unverified"], 1)
+            plist.append(p)
+        plist.sort(key=lambda x: (-x["late"], -x["late_days"], -x["open"], x["who"]))
+
+        # 环节瓶颈：这一段平均走多久。老板问「为什么总体慢」，答案基本在这一列
+        bottlenecks = []
+        for key, label in self._CHAIN:
+            got = [s for c in chains for s in c["steps"] if s["stage"] == key]
+            # 平均停留**含还在卡着的**：只算「走完的」会把 38 天没交付的那条漏掉，
+            # 于是「交付 0.5 天」看起来很快——这正是 KPI 骗人的地方
+            spans = [s["days"] for s in got]
+            done = [s["days"] for s in got if not s["open"]]
+            bottlenecks.append({
+                "stage": key, "label": label, "n": len(got),
+                "avg_days": round(sum(spans) / len(spans), 1) if spans else None,
+                "done_avg": round(sum(done) / len(done), 1) if done else None,
+                "max_days": round(max(spans or [0]), 1),
+                "open": len([s for s in got if s["open"]]),
+            })
+
+        # 一句话结论，只能来自上面的数
+        live = [c for c in chains if c["state"] not in ("done", "late_done")]
+        late = [c for c in chains if c["state"] == "late"]
+        late_done = [c for c in chains if c["state"] == "late_done"]
+        unclaimed = [c for c in chains if c["stage"] == "issue"]
+        wait = [c for c in chains if c["stage"] == "accept" and not c["accepted"]]
+        worst = max(live, key=lambda c: c["stall_days"]) if live else None
+        worst_b = max([b for b in bottlenecks if b["avg_days"] is not None],
+                      key=lambda b: b["avg_days"], default=None)
+        narr = []
+        if chains:
+            narr.append({"k": "lead", "t": "窗口里 %d 条下达，%d 条已验收闭环、%d 条还开着；"
+                         "其中 %d 条已过截止日，合计压了 %.1f 天。"
+                         % (len(chains), len(chains) - len(live), len(live), len(late),
+                            sum(c["late_days"] for c in late))})
+            seg = []
+            if unclaimed:
+                seg.append("%d 条发出去还没人接手（责任在发布人）" % len(unclaimed))
+            if wait:
+                seg.append("%d 条交付了没人验收" % len(wait))
+            if worst:
+                seg.append("卡得最久的是「%s」，停在 %s 手上 %.1f 天（%s）"
+                           % (worst["title"][:18], worst["owner"]["who"],
+                              worst["stall_days"], worst["stage_label"]))
+            if seg:
+                narr.append({"k": "warn" if (unclaimed or late or wait) else "", "t": "；".join(seg) + "。"})
+            if worst_b and worst_b["avg_days"] > 0:
+                narr.append({"k": "note", "t": "全链最慢的一段是「%s」，平均 %s 天——要压总时长，"
+                             "先压这一段，不是催最后那个人。"
+                             % (worst_b["label"], ("%.1f" % worst_b["avg_days"]).rstrip("0").rstrip("."))})
+        else:
+            narr.append({"k": "lead", "t": "窗口里还没有下达。发一条任务，这里就会出现它的责任链："
+                         "谁接手、谁确认、谁交付、谁验收，每一环都带时间和停留天数。"})
+
+        sel = chains
+        if who:
+            sel = [c for c in sel if c["owner"]["pid"] == who]
+        if state == "late":
+            sel = [c for c in sel if c["late"]]
+        elif state == "open":
+            sel = [c for c in sel if c["state"] not in ("done", "late_done")]
+        elif state == "unclaimed":
+            sel = [c for c in sel if c["stage"] == "issue"]
+        elif state == "unverified":
+            sel = [c for c in sel if c["stage"] == "accept" and not c["accepted"]]
+        elif state == "done":
+            sel = [c for c in sel if c["state"] in ("done", "late_done")]
+
+        return {
+            "window": {"days": days, "since": since,
+                       "start": since[:10], "end": now.date().isoformat()},
+            "stages": [{"key": k, "label": v} for k, v in self._CHAIN],
+            "sla": self._CHAIN_SLA,
+            "chains": sel, "total": len(sel), "all": len(chains),
+            "counts": {
+                "all": len(chains), "closed": len(chains) - len(live),
+                "open": len(live), "late": len(late), "late_done": len(late_done),
+                "unclaimed": len(unclaimed), "unverified": len(wait),
+                "late_days": round(sum(c["late_days"] for c in late), 1),
+                "aged": len([c for c in chains if c["aged"]]),
+            },
+            "people": plist, "bottlenecks": bottlenecks, "narrative": narr,
+            "who": who, "state": state,
+            "generated_at": now.isoformat(timespec="seconds"),
         }
 
     def enterprise_overview(self, days: int = 7) -> Dict:

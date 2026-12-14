@@ -377,6 +377,16 @@ class Handler(BaseHTTPRequestHandler):
             days = int((qs.get("days") or ["7"])[0])
             self._json(store.enterprise_overview(max(1, min(90, days))))
             return
+        if path == "/api/enterprise/chain":
+            # 责任链台账：一条下达 = 一条链。未闭环的老账不随窗口过期，所以上限放到 365 天
+            if not _admin_ok(self, qs):
+                self._json({"error": "需要企业令牌。见 data/admin_token.txt"}, 403)
+                return
+            days = int((qs.get("days") or ["30"])[0])
+            self._json(store.enterprise_chain(
+                max(1, min(365, days)),
+                (qs.get("who") or [""])[0], (qs.get("state") or [""])[0]))
+            return
         if path == "/api/enterprise/trace":
             # 动作流水单独开一口：按人/按类都是在服务端筛，前端不用先拿全量再过滤
             if not _admin_ok(self, qs):

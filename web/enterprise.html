@@ -41,11 +41,39 @@
   <p class="ent-sub" id="sub">载入中</p>
 
   <nav class="ent-modes" id="modes">
-    <button data-m="brief" class="on">汇报<em>一页纸结论</em></button>
+    <button data-m="chain" class="on">责任链<em>卡在谁那</em></button>
+    <button data-m="brief">汇报<em>一页纸结论</em></button>
     <button data-m="compare">对比<em>本期 vs 上期</em></button>
     <button data-m="trace">追踪<em>动作流水</em></button>
     <button data-m="audit">考核<em>多维矩阵</em></button>
   </nav>
+
+  <!-- 00 责任链：一条下达一条链，每一环都记到人 -->
+  <section class="sect" data-m="chain">
+    <div class="sect-h"><span class="idx">00</span><h2>责任链</h2>
+      <em>一条下达一条链：谁接手、谁确认、谁交付、谁验收，每一环都带人和停留天数</em></div>
+    <div class="chn-kpi" id="chnKpi"></div>
+    <div class="chn-say" id="chnSay"></div>
+    <div class="chn-bar">
+      <div class="chn-tabs" id="chnTabs"></div>
+      <label class="chn-who"><span>按人</span><select id="chnWho"><option value="">全部</option></select></label>
+      <span class="note" id="chnNote"></span>
+    </div>
+    <div class="chn-list" id="chnList"></div>
+  </section>
+  <section class="sect ents-grid" data-m="chain">
+    <div class="card span-2">
+      <div class="card-h">谁在扛 <span>按「逾期 → 已压天数 → 在手」排，不是绩效评级</span></div>
+      <div id="chnPeople"></div>
+    </div>
+    <div class="card span-2">
+      <div class="card-h">哪一环最慢 <span>平均停留天数</span></div>
+      <div id="chnStages"></div>
+      <p class="chn-foot">平均停留<b>含还在卡着的</b>（只算走完的，会把 38 天没交付的那条漏掉）。
+        接手 / 确认 / 验收各给 1 天，交付看截止日；超了就算这一环卡住。
+        天数来自每次动作的时间戳，不是估的。</p>
+    </div>
+  </section>
 
   <!-- 01 汇报：给老板的一页纸 -->
   <section class="sect" data-m="brief">

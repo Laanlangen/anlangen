@@ -7,7 +7,7 @@ const URL_TOKEN = new URLSearchParams(location.search).get('token') || '';
 let TOKEN = URL_TOKEN || localStorage.getItem(LS) || '';
 let DAYS = 7, DATA = null, TIMER = null;
 let MODE = new URLSearchParams(location.search).get('mode')
-  || localStorage.getItem('anlangen.ent.mode') || 'brief';
+  || localStorage.getItem('anlangen.ent.mode') || 'chain';
 const TRACE_QS = new URLSearchParams(location.search);
 let TRACE_WHO = TRACE_QS.get('who') || '';
 let TRACE_GROUP = TRACE_QS.get('group') || '';
@@ -268,10 +268,202 @@ function render(d) {
   renderBrief(d);
   renderCompare(d);
   if (MODE === 'trace') renderTrace();
+  if (MODE === 'chain') loadChain();
 
   $('#wins').innerHTML = [1, 3, 7, 14, 30].map(n =>
     `<button data-d="${n}" class="${n === DAYS ? 'on' : ''}">${n} 天</button>`).join('');
 }
+
+/* ---------------- 责任链：一条下达一条链 ----------------
+   这一页不画「消息」，画「承诺」：每一环都有责任人和停留天数。
+   数据是服务端算的（/api/enterprise/chain），前端只负责把「卡在谁那」摆到第一眼。 */
+let CH = null, CH_STATE = '', CH_WHO = '';
+
+const STAGE_LABEL = { issue: '下达', claim: '接手', ack: '确认', deliver: '交付', accept: '验收' };
+const STAGE_ORDER = ['issue', 'claim', 'ack', 'deliver', 'accept'];
+
+function fmtDays(d) {
+  if (d == null) return '—';
+  if (d <= 0) return '0';
+  return d < 1 ? Math.round(d * 24) + 'h' : (Math.round(d * 10) / 10) + 'd';
+}
+function hm(ts) {
+  return (ts || '').replace('T', ' ').slice(5, 16);
+}
+
+async function loadChain() {
+  const qs = new URLSearchParams(location.search);
+  if (!CH_STATE) CH_STATE = qs.get('state') || '';
+  if (!CH_WHO) CH_WHO = qs.get('chwho') || '';
+  const q = 'days=' + DAYS + (CH_STATE ? '&state=' + CH_STATE : '') +
+    (CH_WHO ? '&who=' + encodeURIComponent(CH_WHO) : '');
+  try {
+    CH = await get('/api/enterprise/chain?' + q);
+    renderChain();
+  } catch (e) {
+    if (String(e.message) === '403') return;
+    $('#chnList').innerHTML = '<p class="chn-empty">责任链载入失败：' + esc(e.message) + '</p>';
+  }
+}
+
+function chainCard(c) {
+  const by = {};
+  c.steps.forEach(s => { by[s.stage] = s; });
+  const segs = STAGE_ORDER.map(k => {
+    const s = by[k];
+    const lab = STAGE_LABEL[k] || k;
+    if (!s) {
+      const passed = c.steps.some(x => STAGE_ORDER.indexOf(x.stage) > STAGE_ORDER.indexOf(k));
+      return '<span class="seg' + (passed ? ' skip' : '') + '"><i>' + lab + '</i><em>' +
+        (passed ? '未确认' : '未到') + '</em><u></u></span>';
+    }
+    const now = s.open ? (c.hot ? ' now hot' : ' now') : ' done';
+    return '<span class="seg' + now + '"><i>' + lab + '</i><em>' +
+      esc(s.who) + '</em><u>' + fmtDays(s.days) + '</u></span>';
+  }).join('<span class="arr"></span>');
+
+  const badge = c.state === 'late'
+    ? '<span class="chn-badge hot">逾期 ' + fmtDays(c.late_days) + '</span>'
+    : c.state === 'unverified'
+      ? '<span class="chn-badge wait">交付待验收 ' + fmtDays(c.stall_days) + '</span>'
+      : c.stage === 'issue'
+        ? '<span class="chn-badge wait">没人接手 ' + fmtDays(c.stall_days) + '</span>'
+        : c.state === 'late_done'
+          ? '<span class="chn-badge">逾期后闭环 ' + fmtDays(c.late_days) + '</span>'
+          : c.state === 'done'
+            ? '<span class="chn-badge ok">已验收</span>'
+            : '<span class="chn-badge">在跑 ' + fmtDays(c.stall_days) + '</span>';
+
+  const total = Math.max(0.01, c.steps.reduce((a, s) => a + (s.days || 0), 0));
+  const wf = c.steps.map(s => {
+    const w = Math.max(2, Math.round(100 * (s.days || 0) / total));
+    return '<div class="wf-r"><span class="wf-l">' + (STAGE_LABEL[s.stage] || s.stage) + '</span>' +
+      '<div class="wf-b"><i class="' + (s.open ? 'now' : '') + '" style="width:' + w + '%"></i></div>' +
+      '<span class="wf-d">' + fmtDays(s.days) + '</span>' +
+      '<span class="wf-w">' + esc(s.who) + ' · ' + hm(s.at) + '</span></div>';
+  }).join('');
+
+  return '<div class="chn-item' + (c.hot ? ' hot' : '') + '" data-id="' + c.id + '">' +
+    '<div class="chn-row">' +
+      '<div class="chn-main">' +
+        '<div class="chn-t"><b>' + esc(c.title || '（未命名）') + '</b>' +
+          '<span class="chn-pj">' + esc(c.project || '—') + '</span>' +
+          (c.aged ? '<span class="chn-aged">窗口外未闭环</span>' : '') + '</div>' +
+        '<div class="chn-track">' + segs + '</div>' +
+      '</div>' +
+      '<div class="chn-side">' + badge +
+        '<span class="chn-own"><b>' + esc(c.owner.who) + '</b> · ' + esc(c.owner.why) + '</span>' +
+        '<span class="chn-due">' + (c.due ? '截止 ' + esc(c.due.slice(5)) : '未设截止') + '</span>' +
+      '</div>' +
+    '</div>' +
+    '<div class="chn-det">' + wf +
+      '<button class="mini chn-cp" data-id="' + c.id + '">复制这条链（发给他）</button>' +
+      '<p class="chn-why">承诺 ' + (c.due ? esc(c.due) : '未定') + '；' +
+        (c.late_days > 0 ? '已压 ' + fmtDays(c.late_days) : '未逾期') + '；' +
+        '现在停在「' + esc(c.stage_label) + '」，责任在 ' + esc(c.owner.who) + '。' +
+        (c.accepted ? ' 组长已验收。' : '') + '</p>' +
+    '</div>' +
+  '</div>';
+}
+
+function renderChain() {
+  const d = CH;
+  if (!d) return;
+  const k = d.counts;
+
+  $('#chnKpi').innerHTML = [
+    ['在跑', num(k.open), '含逾期与待验收', ''],
+    ['已逾期', num(k.late), k.late_days ? '合计压了 ' + fmtDays(k.late_days) : '没有逾期', k.late ? 'warn' : ''],
+    ['没人接手', num(k.unclaimed), '责任在发布人', k.unclaimed ? 'warn' : ''],
+    ['待验收', num(k.unverified), '责任在组长', k.unverified ? 'warn' : ''],
+  ].map(([a, b, c2, cls]) =>
+    '<div><div class="k">' + a + '</div><div class="v ' + cls + '">' + b + '</div>' +
+    '<div class="d">' + esc(c2) + '</div></div>').join('');
+
+  $('#chnSay').innerHTML = (d.narrative || []).map(n =>
+    '<p class="' + n.k + '">' + esc(n.t) + '</p>').join('');
+
+  const tabs = [['', '全部', k.all], ['late', '逾期', k.late],
+    ['unclaimed', '没接手', k.unclaimed], ['unverified', '待验收', k.unverified],
+    ['done', '已闭环', k.closed]];
+  $('#chnTabs').innerHTML = tabs.map(([v, lb, n]) =>
+    '<button data-s="' + v + '" class="' + (CH_STATE === v ? 'on' : '') + '">' +
+    lb + '<em>' + n + '</em></button>').join('');
+
+  $('#chnWho').innerHTML = '<option value="">全部人</option>' + (d.people || []).map(p =>
+    '<option value="' + esc(p.pid) + '"' + (p.pid === CH_WHO ? ' selected' : '') + '>' +
+    esc(p.who) + '</option>').join('');
+
+  $('#chnNote').textContent = d.total + ' / ' + d.all + ' 条 · 窗口 ' + d.window.days +
+    ' 天（未闭环的老账不受窗口限制）';
+
+  $('#chnList').innerHTML = (d.chains || []).length
+    ? d.chains.map(chainCard).join('')
+    : '<p class="chn-empty">这个筛选下没有链。换个窗口，或者点「全部」。</p>';
+
+  $('#chnPeople').innerHTML = (d.people || []).length ? '<table class="tbl chn-ppl"><thead><tr>' +
+    '<th>人</th><th style="text-align:right">在手</th><th style="text-align:right">逾期</th>' +
+    '<th style="text-align:right">已压</th><th style="text-align:right">最久卡住</th>' +
+    '<th style="text-align:right">平均接手</th><th style="text-align:right">平均交付</th>' +
+    '<th style="text-align:right">已闭环</th></tr></thead><tbody>' +
+    d.people.map(p => '<tr>' +
+      '<td><b>' + esc(p.who) + '</b></td>' +
+      '<td class="n">' + p.open + '</td>' +
+      '<td class="n' + (p.late ? ' red' : '') + '">' + p.late + '</td>' +
+      '<td class="n' + (p.late_days ? ' red' : '') + '">' + (p.late_days ? fmtDays(p.late_days) : '—') + '</td>' +
+      '<td class="n">' + (p.stuck ? fmtDays(p.stuck) : '—') + '</td>' +
+      '<td class="n">' + (p.claim_avg == null ? '—' : fmtDays(p.claim_avg)) + '</td>' +
+      '<td class="n">' + (p.deliver_avg == null ? '—' : fmtDays(p.deliver_avg)) + '</td>' +
+      '<td class="n">' + p.closed + '</td></tr>').join('') +
+    '</tbody></table>' : '<p class="risk-empty">还没有人在链上。</p>';
+
+  const mx = Math.max.apply(null, [0.01].concat(d.bottlenecks.map(b => b.avg_days || 0)));
+  // 深链 ?open=<链 id>：把某一条链直接甩给当事人，打开就是展开的那一条
+  const op = new URLSearchParams(location.search).get('open');
+  if (op) document.querySelectorAll('.chn-item').forEach(el => {
+    if (el.dataset.id === op) el.classList.add('open');
+  });
+
+  $('#chnStages').innerHTML = d.bottlenecks.map(b => {
+    const w = b.avg_days == null ? 0 : Math.max(2, Math.round(100 * b.avg_days / mx));
+    return '<div class="stg"><span class="n">' + b.label + '</span>' +
+      '<div class="bar"><i style="width:' + w + '%"></i></div>' +
+      '<span class="v">' + (b.avg_days == null ? '—' : fmtDays(b.avg_days)) + '</span>' +
+      '<span class="o">' + (b.open ? '现在 ' + b.open + ' 条卡在这' : '') + '</span></div>';
+  }).join('');
+}
+
+/* 一条链能整段发出去：责任说清、时间说清，比在群里问「那个好了吗」有用 */
+function chainText(c) {
+  const chain = c.steps.map(s => (STAGE_LABEL[s.stage] || s.stage) + ' ' +
+    s.who + ' ' + fmtDays(s.days)).join(' → ');
+  return '【责任链】' + (c.title || '') + '（' + (c.project || '') + '）\n' +
+    '现在：' + c.stage_label + ' · 责任在 ' + c.owner.who + '（' + c.owner.why + '）\n' +
+    '承诺：' + (c.due || '未设') + '；' +
+    (c.late_days > 0 ? '已逾期 ' + fmtDays(c.late_days) : '未逾期') + '；' +
+    '这一环已停 ' + fmtDays(c.stall_days) + '\n' +
+    '链路：' + chain;
+}
+
+document.addEventListener('click', (e) => {
+  const cp = e.target.closest && e.target.closest('.chn-cp');
+  if (cp) {
+    e.stopPropagation();
+    const c = (CH.chains || []).filter(x => String(x.id) === cp.dataset.id)[0];
+    if (c) navigator.clipboard.writeText(chainText(c)).then(() => {
+      cp.textContent = '已复制';
+      setTimeout(() => { cp.textContent = '复制这条链（发给他）'; }, 1600);
+    });
+    return;
+  }
+  const t = e.target.closest && e.target.closest('#chnTabs button');
+  if (t) { CH_STATE = t.dataset.s || ''; loadChain(); return; }
+  const it = e.target.closest && e.target.closest('.chn-item');
+  if (it) it.classList.toggle('open');
+});
+if ($('#chnWho')) $('#chnWho').addEventListener('change', (e) => {
+  CH_WHO = e.target.value; loadChain();
+});
 
 /* ---------------- 模式：汇报 · 对比 · 追踪 · 考核 ---------------- */
 function applyMode(m, keepScroll) {
@@ -285,6 +477,7 @@ function applyMode(m, keepScroll) {
     b.classList.toggle('on', b.dataset.m === m));
   if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
   if (m === 'trace' && DATA) renderTrace();
+  if (m === 'chain') loadChain();
 }
 
 /* 汇报：把数字读成句子。老板不读表格 */

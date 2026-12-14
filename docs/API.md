@@ -64,6 +64,11 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | POST | `/api/identity` | 领签名身份卡 `{vid?, fp}`；同指纹跨设备号归并为同一个 `person` |
 | GET | `/api/enterprise/overview?days=1\|3\|7\|14\|30&token=` | 企业数据台多维度汇总（time/people/projects/funnel/content/risk） |
 | | ↳ 附加 `prev` / `now` / `delta`（上一等长窗口）、`timeline`（动作流水摘要）、`narrative`（汇报句子） |
+| GET | `/api/enterprise/chain?days=&who=&state=&token=` | 责任链台账（默认模式）：一条下达一条链，`days` 1–365（默认 30） |
+| | ↳ 返回 `chains[{id,title,project,due,by,owner{pid,who,why},stage,stage_label,steps[{stage,who,pid,at,days,open}],progress,stall_days,late_days,state,accepted,aged}]` |
+| | ↳ `stage`：`issue`/`claim`/`ack`/`deliver`/`accept`；`state`：`open`/`late`/`unverified`/`done`/`late_done` |
+| | ↳ 另有 `counts{all,closed,open,late,unclaimed,unverified,late_days,aged}`、`people[]`（在手/逾期/已压/最久卡住/平均接手/平均交付/已闭环）、`bottlenecks[]`（各环平均停留，**含还在卡着的**，另给 `done_avg`）、`narrative[]` |
+| | ↳ 口径：没人接手 → 责任回到发布人；交付未验收 → 责任在组长；已验收且早于窗口的链不再返回（未闭环的再老也返回，标 `aged`）；各环 `days` 之和 = 从下达到现在 |
 | GET | `/api/enterprise/trace?days=&who=&group=&limit=&token=` | 动作流水全量查询（追踪模式专用） |
 | | ↳ `who` 人员 id 精确筛、`group`：`dispatch`/`read`/`ack`/`deliver`/`collect`/`other`、`limit` 20–600（默认 300） |
 | | ↳ 返回 `rows[{ts,pid,who,what,group,title,project,note,due,progress}]`、`people[].n/dispatch/read/ack/deliver/collect`、`kinds[]`、`total/all`；`people`/`kinds` 是全窗口计数，不随筛选变化；`已读` 含 `确认`（与交付漏斗同口径） |
