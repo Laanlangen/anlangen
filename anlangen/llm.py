@@ -17,6 +17,14 @@ V2 文档里的「反客为主」不是"让大模型上网搜"，而是：
 3. 进程内缓存：同一句需求不重复花钱。
 4. 超时、异常、返回不是 JSON —— 全部降级，绝不让采集链因为模型故障而中断。
 
+分工不可变（这是卖点本身，不是实现细节）
+------------------------------------------
+  * **词表 = 大模型生成**。用户没想到的说法只能从模型来，词典里没有就是没有。
+  * **分类树 = 坐标**，只告诉模型"你在哪条赛道上"，绝不拿它的词条当答案返回。
+  * **词典/拆词 = 断电时的最后一手**，只在模型不可用或失败时出场，且返回体里
+    `source` 必须如实写 `dict` / `split`，不许冒充 `llm`。
+  谁把顺序改成"先查树、查不到再问模型"，`tests/test_llm_priority.py` 会直接红。
+
 配置（环境变量，便于云端部署）
 ----------------------------
   ANLANGEN_LLM_KEY   必填，你的 API Key
@@ -62,6 +70,63 @@ SYSTEM_PROMPT = (
 
 _cache: Dict[str, List[str]] = {}
 _CACHE_MAX = 64
+
+
+def _warn(msg: str) -> None:
+    """编程错误（NameError/TypeError）不该被当成「模型超时」静默吞掉。
+
+    这一层以前用裸 except 兜住所有异常，结果 `_parse_keywords` 缺失这种硬错误
+    表现为「模型接了但永远不出词」——降级看起来正常，卖点其实是断的。
+    现在任何非网络类异常都留一行 stderr，运维能看见。
+    """
+    import sys
+    import time
+    try:
+        sys.stderr.write("[llm %s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def _post(url: str, payload: dict, headers: dict, timeout: float) -> dict:
+    """POST 一个 JSON 并读回 JSON。只走标准库，换 base_url 就能换服务商。"""
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _parse_keywords(text: str) -> List[str]:
+    """模型偶尔会裹一层解释或代码块，这里尽量把数组抠出来。
+
+    宁可少给几个干净词，也不要把「以下是关键词：」这种句子塞进检索。
+    """
+    t = (text or "").strip()
+    if "```" in t:
+        t = t.split("```")[1] if len(t.split("```")) > 1 else t
+        t = t.replace("json", "", 1).strip()
+    start, end = t.find("["), t.rfind("]")
+    if start != -1 and end > start:
+        t = t[start:end + 1]
+    try:
+        arr = json.loads(t)
+        if isinstance(arr, list):
+            out = [str(x).strip().strip('"') for x in arr if str(x).strip()]
+            return [w for w in out if 1 < len(w) <= 12]
+    except Exception:
+        pass
+    # 兜底：按行/逗号切。但模型偶尔不吐数组、直接回一句「抱歉，我无法…」，
+    # 按逗号切就会得到「抱歉」「我无法」这种词，混进检索里比没有词更糟。
+    # 所以：整句（带句号/问号）直接判废；切出来的段里带说话口气的也丢掉。
+    if any(ch in t for ch in "。？！?!"):
+        return []
+    _TALK = ("抱歉", "对不起", "无法", "我不能", "以下", "请", "希望", "作为",
+             "你可以", "如果需要", "注意", "说明", "抱歉，")
+    raw = t.replace("[", " ").replace("]", " ").replace('"', " ")
+    parts = [p.strip() for p in raw.replace("\n", ",").replace("，", ",")
+             .replace("、", ",").replace(" ", ",").split(",")]
+    keep = [p for p in parts if 1 < len(p) <= 12]
+    return [p for p in keep if not any(w in p for w in _TALK)][:16]
 
 
 def _cfg() -> Dict[str, str]:
@@ -120,10 +185,14 @@ def _cfg_with(override: Optional[Dict[str, str]] = None) -> Dict[str, str]:
 
 
 def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
-                    override: Optional[Dict[str, str]] = None) -> Optional[List[str]]:
+                    override: Optional[Dict[str, str]] = None,
+                    branch: Optional[Dict[str, object]] = None) -> Optional[List[str]]:
     """把一句需求扩成检索词。返回 None 表示模型不可用或失败——调用方应降级。
 
     override 用于 BYOK：请求里临时带来的 key，不落盘、不共享。
+    branch   是分类树的「坐标」（{"path": [...], "terms": [...]}）：
+             只用来限定赛道，让模型别跑到别的行业去扩词；**不当作答案**。
+             不给 branch 也能扩，只是模型少了行业先验。
     """
     intent = (intent or "").strip()
     if not intent:
@@ -131,13 +200,22 @@ def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
     c = _cfg_with(override)
     if not c["key"]:
         return None
-    ck = f"{c['provider']}|{c['model']}|{template_name}|{intent}"
+    bpath = " › ".join(str(x) for x in (branch or {}).get("path") or [])
+    ck = f"{c['provider']}|{c['model']}|{template_name}|{bpath}|{intent}"
     if ck in _cache:
         return list(_cache[ck])
 
     user_msg = f"需求：{intent}"
     if template_name:
         user_msg += f"\n目标模板：{template_name}（这决定了优先找哪类页面）"
+    if bpath:
+        seeds = [str(t) for t in ((branch or {}).get("terms") or [])][:6]
+        user_msg += f"\n用户已选分类：{bpath}（这只是坐标，用来说明赛道，不是答案）"
+        if seeds:
+            user_msg += "\n该分类下的旧词表（用户自己多半也想得到）：" + "、".join(seeds)
+        user_msg += ("\n请在这条赛道内扩词：旧词表里的说法可以用，但必须自己生成"
+                     "用户没想到的同义说法、具体实体词、上位词与下位词各两个；"
+                     "不要把旧词表原样复述一遍。")
     payload = {
         "model": c["model"],
         "messages": [
@@ -160,14 +238,16 @@ def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
             _cache.pop(next(iter(_cache)))
         _cache[ck] = kws
         return list(kws)
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError, ValueError, json.JSONDecodeError):
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError, ValueError, json.JSONDecodeError) as e:
+        _warn("调用失败，降级：%r" % (e,))        # 网络/额度/返回格式问题：预期内
         return None
-    except Exception:
+    except Exception as e:                        # 代码错误：必须留痕，不许伪装成超时
+        _warn("内部异常（非网络）：%r" % (e,))
         return None
 
 
-def make_callable(template_name: str = ""):
+def make_callable(template_name: str = "", branch: Optional[Dict[str, object]] = None):
     """给 KeywordBorrow 注入用：返回一个 意图->词表 的函数；无 key 时返回 None。"""
     if not available():
         return None
-    return lambda intent: expand_keywords(intent, template_name) or []
+    return lambda intent: expand_keywords(intent, template_name, branch=branch) or []

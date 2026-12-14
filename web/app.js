@@ -84,7 +84,10 @@ window.addEventListener('hashchange', () => showTab(location.hash.slice(1) || 'r
 
 /* 补全来源：模型 / 分类词典 / 拆词兜底。说清来源，别让人对着空词表猜 */
 function srcLabel(r) {
-  if (r.source === 'llm') return '模型：' + (r.model || '已接入');
+  if (r.source === 'llm') {
+    // 分类树只提供坐标：说清「在哪个赛道里扩的词」，别让人以为词是树里抄的
+    return '模型：' + (r.model || '已接入') + (r.branch ? ' · 赛道「' + r.branch + '」' : '');
+  }
   if (r.source === 'dict') return '分类词典「' + (r.category || '') + '」（未用模型）';
   return '未命中分类，按词面拆词（配模型可补词义）';
 }
@@ -282,7 +285,8 @@ $('#btnExpand').addEventListener('click', async () => {
   const b = $('#btnExpand'); const old = b.textContent;
   b.disabled = true; b.textContent = '扩展中…';
   try {
-    const r = await api('/api/expand', {method:'POST', body:{intent, template: $('#tpl').value}});
+    const r = await api('/api/expand', {method:'POST',
+      body:{intent, template: $('#tpl').value, template_id: (CAT_SEL && CAT_SEL.id) || ''}});
     const kws = r.keywords || [];
     KWS = [];
     addKws(kws, r.source === 'llm');
@@ -335,7 +339,8 @@ async function borrowKeywords(text) {
   BORROW_BUSY = true;
   try {
     const r = await api('/api/expand', {method:'POST',
-      body:{intent: text, template: $('#tpl').value || ''}});
+      body:{intent: text, template: $('#tpl').value || '',
+            template_id: (CAT_SEL && CAT_SEL.id) || ''}});
     const n = addKws(r.keywords || [], r.source === 'llm');
     if (!n) return;
     status(srcShort(r) + ' +' + n + ' 词');

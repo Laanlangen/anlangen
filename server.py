@@ -125,6 +125,28 @@ def _build_template(tdata):
     return Template.from_dict(tdata)
 
 
+def _branch_of(tid: str, tname: str = ""):
+    """分类树节点 → 给模型的「坐标」：{path, terms}。
+
+    硬约束：这里只允许产出**坐标**，不许把词条当关键词直接返回。
+    关键词永远由模型生成；树负责告诉模型「别跑到别的行业去」。
+    参数缺失或查不到就返回 None，模型照常扩词，缺的只是行业先验。
+    """
+    tid = (tid or "").strip()
+    tname = (tname or "").strip()
+    if not tid and not tname:
+        return None
+    try:
+        from anlangen import catalog
+        for c in catalog.load():
+            if (tid and c["id"] == tid) or (not tid and tname and c["name"] == tname):
+                return {"path": list(c.get("path") or []),
+                        "terms": list(c.get("keywords") or [])[:6]}
+    except Exception:
+        return None
+    return None
+
+
 def _run_real_job(jid, days, use_pro, kw, tdata, owner=""):
     """后台线程：按文档真限速采集整条主链（每个领域一个线程，互不阻塞）。"""
     try:
@@ -851,6 +873,9 @@ class Handler(BaseHTTPRequestHandler):
             if not intent:
                 self._json({"error": "intent 必填"}, 400)
                 return
+            # 分类树只当坐标：让模型知道在哪个赛道扩词。词本身仍然只由模型生成，
+            # 别在这里把 c["keywords"] 当答案返回——那就把卖点（模型扩词）换成了查表。
+            branch = _branch_of(body.get("template_id") or "", tname)
             ip = self.client_address[0]
             # BYOK：请求自带 key（浏览器本地保存）→ 花的是调用者自己的额度，与站主无关
             byok = {
@@ -860,9 +885,10 @@ class Handler(BaseHTTPRequestHandler):
             }
             use_byok = bool(byok["key"])
             if use_byok:
-                kws = llm.expand_keywords(intent, tname, override=byok)
+                kws = llm.expand_keywords(intent, tname, override=byok, branch=branch)
                 if kws:
                     self._json({"keywords": kws, "source": "llm", "byok": True,
+                                "branch": " › ".join(branch["path"]) if branch else "",
                                 "model": llm._cfg_with(byok)["model"]})
                 else:
                     from anlangen.pro import KeywordBorrow
@@ -875,11 +901,12 @@ class Handler(BaseHTTPRequestHandler):
             allow, why = _llm_gate(ip) if llm.available() else (False, "")
             kws = None
             if allow:
-                kws = llm.expand_keywords(intent, tname)
+                kws = llm.expand_keywords(intent, tname, branch=branch)
                 if kws:
                     _llm_spend(ip)          # 只有真调用成功才计入配额
             if kws:
                 self._json({"keywords": kws, "source": "llm", "model": llm.status().get("model"),
+                            "branch": " › ".join(branch["path"]) if branch else "",
                             "used_today": _llm_usage["total"], "daily_cap": _LLM_DAILY_CAP})
             else:
                 from anlangen.pro import KeywordBorrow
