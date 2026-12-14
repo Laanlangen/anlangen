@@ -105,9 +105,15 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
 @media(max-width:900px){
   .cat-pop,.cat-pop.up{position:fixed;left:10px;right:10px;top:auto;bottom:10px;
     width:auto !important}
-  .cat-cols{max-height:52vh}
-  .cat-col{flex:0 0 46%;max-height:52vh}
+  .cat-cols{max-height:52vh;overflow:auto}
+  /* 三列必须各自站得住：按比例分会让第三列被挤成竖排 */
+  .cat-col{flex:0 0 152px;max-height:52vh}
   .cat-pop-h{grid-template-columns:1fr auto}
+}
+@media(max-width:640px){
+  /* 手机上横着放三列没法读：一次只出一层，靠面包屑回去 */
+  .cat-col{flex:1 1 100%}
+  .cat-col:last-child{flex:1 1 100%}
 }
 
 /* 结果：情报卡片像剪报 */

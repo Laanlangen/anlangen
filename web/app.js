@@ -128,7 +128,8 @@ async function loadTemplates() {
   if (pick) selectCat(pick, false);
   else { $('#catName').textContent = '未分类'; $('#catPath').textContent = '点右边选一个'; }
   $('#catNote').textContent = CAT_META.nodes
-    ? ('共 ' + CAT_META.nodes + ' 个节点 · ' + CAT_META.leaves + ' 个可选择分类')
+    ? ('共 ' + CAT_META.nodes + ' 个节点 · ' + CAT_META.leaves + ' 个可选择分类' +
+       (CAT_META.terms ? ' · ' + CAT_META.terms + ' 条词条' : ''))
     : '分类目录没载入，仍可手打关键词';
 }
 
@@ -157,13 +158,17 @@ function catLevels() {
 }
 
 function renderCat() {
-  const levels = catLevels();
+  // 窄屏一屏放不下三列：只出当前这一层，用面包屑回退（比三列各 40px 强）
+  let levels = catLevels();
+  if (window.innerWidth <= 640) levels = levels.slice(-1);
   const onPath = new Set(CAT_STAGE);
   $('#catCols').innerHTML = levels.map((items, li) =>
     '<div class="cat-col">' + (items.length ? items.map(n => {
       const leaf = !(n.children || []).length;
       return '<div class="cat-it' + (onPath.has(n.id) ? ' sel' : '') +
-        '" data-id="' + esc(n.id) + '">' +
+        '" data-id="' + esc(n.id) + '" title="' +
+        esc((n.keywords || []).slice(0, 8).join('、') ||
+            ((n.n - 1) + ' 个子类，点进去再选')) + '">' +
         (leaf ? '<span class="dot">·</span>' : '') + esc(n.name) +
         '<span class="m' + (leaf ? ' lf' : '') + '">' +
         (leaf ? ((n.keywords || []).length || 0) + ' 词' : (n.n - 1) + ' 项') + '</span></div>';

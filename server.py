@@ -104,10 +104,17 @@ def _build_template(tdata):
                 "政策": Template.policy}
     if tname in builtins:
         return builtins[tname]()
-    # 分类目录里的细分模板（报关合规 / LQA 审校…）——名字就是分类路径的末段
+    # 分类目录里的节点：优先按 id（路径）取——「环节 / 岗位 / 单据」在几十个类别下都叫这个名，
+    # 按名字取会拿到别枝的字段模板
     try:
         from anlangen import catalog
-        for c in catalog.load():
+        cid = (tdata.get("id") or "").strip()
+        cats = catalog.load()
+        if cid:
+            for c in cats:
+                if c["id"] == cid and c["fields"]:
+                    return Template(c["name"], c["fields"], c["keywords"], c["description"])
+        for c in cats:
             if c["name"] == tname and c["fields"]:
                 return Template(c["name"], c["fields"], c["keywords"], c["description"])
     except Exception:
@@ -496,8 +503,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/categories":
             # 分类树：前端逐层展开，不一次给两百项下拉
             from anlangen import catalog
-            self._json({"tree": catalog.tree(), "nodes": len(catalog.load()),
-                        "leaves": len(catalog.leaves())})
+            cats = catalog.load()
+            self._json({"tree": catalog.tree(), "nodes": len(cats),
+                        "leaves": len(catalog.leaves()),
+                        "terms": sum(len(c["keywords"]) for c in catalog.leaves())})
             return
         if path == "/api/templates":
             # 模板不再写死三个：分类目录有几个就有几个，现场换 data/categories.json 即换一套
@@ -972,8 +981,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/categories":
             # 分类树：前端逐层展开，不一次给两百项下拉
             from anlangen import catalog
-            self._json({"tree": catalog.tree(), "nodes": len(catalog.load()),
-                        "leaves": len(catalog.leaves())})
+            cats = catalog.load()
+            self._json({"tree": catalog.tree(), "nodes": len(cats),
+                        "leaves": len(catalog.leaves()),
+                        "terms": sum(len(c["keywords"]) for c in catalog.leaves())})
             return
         if path == "/api/templates":
             tdata = body.get("template", body)

@@ -30,7 +30,7 @@ _LOCK = threading.Lock()
 _CACHE = {"path": "", "mtime": None, "cats": []}
 
 _TAIL = ("通知", "公告", "要求", "条件", "时间", "名单", "流程", "公示")
-_SPLIT = re.compile(r"[\s,，、;；/|·的]+")
+_SPLIT = re.compile(r"[\s,，、;；/|·的和与及]+")
 _PATH_SEP = re.compile(r"\s*[/>›→]+\s*")
 _FILLER = ("最好", "我想", "帮我", "需要", "麻烦", "请问", "想要", "希望", "能不能", "有没有",
            "什么时候", "怎么", "如何", "哪些", "哪里", "多少", "是否", "可以")
@@ -71,7 +71,7 @@ def _normalize(row: Dict) -> Optional[Dict]:
         return None
     return {
         "name": name[:24],
-        "aliases": _clean_list(row.get("aliases") or row.get("别名"), 8),
+        "aliases": _clean_list(row.get("aliases") or row.get("别名"), 24),
         "fields": _clean_list(row.get("fields") or row.get("字段模板"), 12),
         "keywords": _clean_list(row.get("keywords") or row.get("初始关键词"), 24),
         "sources": _clean_list(row.get("sources") or row.get("建议信源"), 8),
@@ -231,35 +231,84 @@ def _walk(node: Dict):
 
 
 def match(text: str) -> Optional[Dict]:
-    """文本里出现的节点名/别名，取最长那个；同长取更深的那枝。"""
+    """文本里出现的节点名/别名，取最长那个；同长取更深的那枝。
+
+    两个方向都要认：词条在需求句里（「国家线什么时候出」）和需求就是节点名的一段
+    （打「补贴」要能找到「H4 补贴与人才政策」）。上一版只做了前者，所以输入
+    分类名的一半反而什么都命中不了。
+    """
     text = (text or "").strip()
     if not text:
         return None
-    best, best_key = None, -1
+    words = [w for w in _words(text) if len(w) >= 3]   # 两个字的词太泛（AI/广东），只认整词命中
+    best, best_key = None, None
     for c in load():
         for key in [c["name"]] + c["aliases"]:
-            if key and key in text:
-                score = len(key) * 10 + c["depth"]
-                if score > best_key:
-                    best, best_key = c, score
-    return best
+            if not key:
+                continue
+            pos = text.find(key)
+            if pos >= 0:
+                # 名字里直接含这个词的，优先于「只是某个词条叫这个」
+                score = len(key) * 10 + c["depth"] + (2 if text in c["name"] else 0)
+                if text == key:
+                    # 整句就是这个名字/别名：往上游走——「考研」该落在「研究生入学考试」
+                    # 这一层（并下级的初试/复试/分数线），而不是某一个环节叶子
+                    score = 90 - c["depth"] * 2
+            elif len(text) >= 2 and text in key:
+                # 把「输入是节点名的一截」也算命中，但同长时让更贴合的（名字更短）赢
+                score = len(text) * 10 + c["depth"] - min(9, len(key) - len(text))
+                pos = 0
+            else:
+                # 需求句里的一段正好是节点名的一截：「跨境电商的支付」→ G8 跨境电商运营
+                score, pos = 0, 0
+                for w in words:
+                    i = text.find(w)
+                    if w in key and i >= 0:
+                        score = len(w) * 10 + c["depth"] - min(9, len(key) - len(w))
+                        pos = i
+                        break
+                if not score:
+                    continue
+            # 同分看位置：句子开头那个词通常是主语（「考研什么时候报名」认考研，不认报名）
+            if best_key is None or (score, -pos) > best_key:
+                best, best_key = c, (score, -pos)
+    if best:
+        return best
+
+    # 最后一层：中文不分词时「跨境出口」在库里找不到整词，就用相邻两字去碰节点名
+    grams = {text[i:i + 2] for i in range(len(text) - 1)
+             if text[i:i + 2].strip() == text[i:i + 2]}
+    for c in load():
+        for key in [c["name"]] + c["aliases"]:
+            if len(key) < 3:
+                continue
+            for g in grams:
+                if g in key:
+                    return c
+    return None
 
 
 def _descendant_words(node: Dict) -> List[str]:
+    """父节点（板块/类别）没词表时并下级：只要下级的**词条**，不要把子类名当检索词
+    （「B1 招聘渠道」拿去搜，返回的全是没人要的页）。"""
     out: List[str] = []
     for x in _walk(node):
         if x is node:
             continue
-        for k in (x.get("keywords") or []) + [x.get("name") or ""]:
+        for k in x.get("keywords") or []:
             if k and k not in out:
                 out.append(k)
     return out
 
 
+_LEAD = "找要查想看搜获取了解咨询问请帮给做我你他她它们先再还也都能该下"
+
+
 def _words(text: str) -> List[str]:
+    """拆词兜底：先剥掉口语壳（找/要/什么/的），剩下的 2–8 字才算检索词。"""
     out = []
     for w in _SPLIT.split(text or ""):
-        w = w.strip()
+        w = w.strip().lstrip(_LEAD).rstrip("要什么了吗呢")
         if not (2 <= len(w) <= 8) or w in out:
             continue
         if w.endswith(("了", "吗", "呢")) or any(f in w for f in _FILLER):
@@ -284,7 +333,8 @@ def expand(text: str, limit: int = 12) -> Dict:
     for w in words:
         push(w)
     if cat:
-        for k in cat["keywords"]:
+        # 需求里点到的词排前面（「计算机等级考试报名」先给这个词，再给同环节的兄弟词）
+        for k in sorted(cat["keywords"], key=lambda x: 0 if x in text else 1):
             push(k)
         if not cat["keywords"]:
             # 父节点：并下级的词，别让「外贸」这种一级词点下去是空的
@@ -299,7 +349,9 @@ def expand(text: str, limit: int = 12) -> Dict:
                 push(w + t)
         for t in ("截止时间", "报名入口", "结果公示"):
             push(t)
-    if text and len(text) <= 10:
+    # 整句只有当它本身像个检索词时才收（「考研」收，「报关单填错怎么办」不收）
+    if text and len(text) <= 8 and not re.search(
+            r"(怎么办|什么|哪些|怎么|如何|是否|多少|哪个|哪些|吗|呢|求助|请问)", text):
         push(text)
     return {"keywords": kws[:limit], "category": cat["name"] if cat else "",
             "path": cat["path"] if cat else [], "id": cat["id"] if cat else "",
@@ -397,8 +449,11 @@ def _main(argv: List[str]) -> int:
         if not new:
             print("没读到分类：表头至少要有 分类（或 分类路径）与 初始关键词")
             return 1
-        out = save(merge(load(), new))
-        print("导入 %d 条 · 现有 %d 条 · %s" % (len(new), len(load(out)), out))
+        # --replace：整表替换（用户给的就是完整分类表时用，别跟出厂样例混着）
+        out = save(new if "--replace" in argv else merge(load(), new))
+        print("导入 %d 条 · %s · 现有 %d 条 · %s"
+              % (len(new), "整表替换" if "--replace" in argv else "按路径合并",
+                 len(load(out)), out))
         return 0
     print(__doc__)
     return 0

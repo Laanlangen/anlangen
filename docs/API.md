@@ -51,6 +51,8 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/llm/status` | 当前模型接入状态（provider / model / available） |
 | POST | `/api/expand` | 一句话需求 → 圈定信源内的检索词表 `{intent, template}`；返回 `{keywords, source, category?, note?}` |
 | | ↳ `source`：`llm`（模型）/ `dict`（命中分类，带 `category` 与 `path`）/ `split`（拆词兜底，永不为空）；最多 12 词；命中父节点时词表并下级 |
+| | ↳ 命中规则：节点名/别名出现在需求里 → 命中；需求是节点名的一截 → 命中；需求分词后某段是节点名的一截 → 命中（「跨境电商的支付结算」）。命中的词排在最前 |
+| POST | `/api/run` | 采集请求体里 `template` 可带 `id`（分类路径），服务端按 **id** 取字段模板与词表，同名节点（「环节」「岗位」）不会串枝 |
 | GET | `/api/vision/providers` | 支持「看图」的服务商与默认视觉模型 |
 | POST | `/api/vision/parse` | 截图/文字 → 日程与待办。`{image?, text?, hint?}` + BYOK 头；无 Key 返回 `need_ocr` 让前端本地 OCR 后再传 `text` |
 | GET | `/api/calendar` | 时间段与待办 |
