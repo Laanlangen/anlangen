@@ -37,10 +37,11 @@ class KeywordBorrow:
         self.llm = llm_callable
         self.source = "rule"      # llm / dict（命中分类词典）/ split（拆词兜底）/ rule
         self.category = ""        # 命中的分类名，给前端说清「这批词哪来的」
+        self.path = []           # 命中的分类路径（板块 › 类别 › 细分）
 
     def expand(self, user_intent: str) -> List[str]:
         """从用户意图扩展出检索关键词。模型优先，其次分类词典，最后拆词兜底。"""
-        self.source, self.category = "rule", ""
+        self.source, self.category, self.path = "rule", "", []
         if self.llm:
             try:
                 kws = self.llm(user_intent)
@@ -64,6 +65,7 @@ class KeywordBorrow:
         except Exception:
             got = {"keywords": [], "category": "", "source": "rule"}
         self.category = got.get("category") or ""
+        self.path = got.get("path") or []
         self.source = got.get("source") or "rule"
 
         out: List[str] = list(got.get("keywords") or [])

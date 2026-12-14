@@ -94,22 +94,179 @@ function srcShort(r) {
   return '拆词补全';
 }
 
-/* 模板下拉 */
-async function loadTemplates() {
-  const d = await api('/api/templates');
-  $('#tpl').innerHTML = '';
-  (d.templates || []).forEach(t => {
-    const o = document.createElement('option'); o.value = t.name; o.textContent = t.name;
-    $('#tpl').appendChild(o);
-  });
+/* ---------------- 分类树：板块 › 类别 › 细分 ----------------
+   两三百条分类不给下拉：逐层点进去，或直接搜。只认叶子（有词表 + 字段模板的那层），
+   上层只用来收窄范围，点它不会替你选一个「空模板」。 */
+let CAT_TREE = [], CAT_STAGE = [], CAT_SEL = null, CAT_META = {};
+
+function catWalk(nodes, fn) {
+  (nodes || []).forEach(n => { fn(n); catWalk(n.children, fn); });
 }
+function catFind(id, nodes) {
+  let hit = null;
+  catWalk(nodes || CAT_TREE, n => { if (!hit && n.id === id) hit = n; });
+  return hit;
+}
+function catFirstLeaf(nodes) {
+  let hit = null;
+  catWalk(nodes, n => {
+    if (!hit && !(n.children || []).length && (n.keywords || []).length) hit = n;
+  });
+  return hit;
+}
+
+async function loadTemplates() {
+  try {
+    const d = await api('/api/categories');
+    CAT_TREE = d.tree || [];
+    CAT_META = d;
+  } catch (e) {
+    CAT_TREE = [];      // 目录拉不到不影响手打关键词，只是没树可点
+  }
+  const saved = localStorage.getItem('anlangen.cat') || '';
+  const pick = (saved && catFind(saved)) || catFirstLeaf(CAT_TREE);
+  if (pick) selectCat(pick, false);
+  else { $('#catName').textContent = '未分类'; $('#catPath').textContent = '点右边选一个'; }
+  $('#catNote').textContent = CAT_META.nodes
+    ? ('共 ' + CAT_META.nodes + ' 个节点 · ' + CAT_META.leaves + ' 个可选择分类')
+    : '分类目录没载入，仍可手打关键词';
+}
+
+function selectCat(n, fill) {
+  if (!n) return;
+  CAT_SEL = n;
+  CAT_STAGE = n.path.map((_, i) => n.path.slice(0, i + 1).join('/'));
+  localStorage.setItem('anlangen.cat', n.id);
+  $('#tpl').value = n.name;
+  $('#catName').textContent = n.name;
+  $('#catPath').textContent = n.path.join(' › ');
+  if (fill) {
+    KWS = [];
+    addKws(n.keywords || [], false);
+    status('分类「' + n.path.join(' › ') + '」· ' + KWS.length + ' 个词，可逐个删');
+  }
+}
+
+function catLevels() {
+  const levels = [CAT_TREE];
+  CAT_STAGE.forEach(id => {
+    const n = catFind(id);
+    if (n && (n.children || []).length) levels.push(n.children);
+  });
+  return levels;
+}
+
+function renderCat() {
+  const levels = catLevels();
+  const onPath = new Set(CAT_STAGE);
+  $('#catCols').innerHTML = levels.map((items, li) =>
+    '<div class="cat-col">' + (items.length ? items.map(n => {
+      const leaf = !(n.children || []).length;
+      return '<div class="cat-it' + (onPath.has(n.id) ? ' sel' : '') +
+        '" data-id="' + esc(n.id) + '">' +
+        (leaf ? '<span class="dot">·</span>' : '') + esc(n.name) +
+        '<span class="m' + (leaf ? ' lf' : '') + '">' +
+        (leaf ? ((n.keywords || []).length || 0) + ' 词' : (n.n - 1) + ' 项') + '</span></div>';
+    }).join('') : '<p class="cat-empty">这一层没有子类</p>') + '</div>').join('');
+
+  const names = CAT_STAGE.map(id => (catFind(id) || {}).name || '');
+  $('#catCrumb').innerHTML = '<a data-root="1"' +
+    (CAT_STAGE.length ? '' : ' class="on"') + '>全部板块</a>' +
+    names.map((nm, i) => '<i>›</i><a data-cat="' + esc(CAT_STAGE[i]) + '">' + esc(nm) + '</a>').join('');
+}
+
+function renderCatHits(q) {
+  const hits = [];
+  catWalk(CAT_TREE, n => {
+    if (hits.length >= 60) return;
+    const hay = n.name + ' ' + n.path.join('/') + ' ' + (n.aliases || []).join(' ');
+    if (hay.toLowerCase().includes(q.toLowerCase())) hits.push(n);
+  });
+  $('#catCols').innerHTML = '<div class="cat-col" style="flex:1 1 auto">' +
+    (hits.length ? hits.map(n =>
+      '<button type="button" class="cat-hit" data-id="' + esc(n.id) + '">' + esc(n.name) +
+      '<span class="p">' + esc(n.path.join(' › ')) +
+      ((n.children || []).length ? ' · ' + (n.n - 1) + ' 个子类' : ' · ' +
+        (n.keywords || []).length + ' 词') + '</span></button>').join('')
+      : '<p class="cat-empty">没有匹配的分类；可直接手打关键词，或把分类名发我加进表</p>') +
+    '</div>';
+  $('#catCrumb').innerHTML = '<a data-root="1">全部板块</a><i>›</i><b>搜「' + esc(q) + '」</b>';
+}
+
+function openCat(open) {
+  $('#catPop').hidden = !open;
+  $('#catBtn').classList.toggle('on', open);
+  $('#catBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {
+    $('#catSearch').value = '';
+    renderCat();
+    // 采集窗在首屏偏下：下方放不下就往上翻，别让人为了选分类先滚一屏
+    const r = $('#catField').getBoundingClientRect();
+    // 面板不吃到屏幕外：窄屏/靠右的字段按剩余宽度收，放不下就往上翻
+    const pop = $('#catPop');
+    pop.style.width = Math.max(320, Math.min(660, window.innerWidth - r.left - 24)) + 'px';
+    pop.classList.toggle('up', r.bottom + 390 > window.innerHeight && r.top > 200);
+    setTimeout(() => $('#catSearch').focus(), 30);
+  }
+}
+
+/* 点树：有子类就钻进去，是叶子就选中并收起 */
+document.addEventListener('click', (e) => {
+  const it = e.target.closest && e.target.closest('.cat-it, .cat-hit');
+  if (it) {
+    const n = catFind(it.dataset.id);
+    if (!n) return;
+    if ((n.children || []).length) {
+      CAT_STAGE = n.path.map((_, i) => n.path.slice(0, i + 1).join('/'));
+      $('#catSearch').value = '';
+      renderCat();
+    } else {
+      selectCat(n, true);
+      openCat(false);
+    }
+    return;
+  }
+  const cr = e.target.closest && e.target.closest('#catCrumb a');
+  if (cr) {
+    if (cr.dataset.root) CAT_STAGE = [];
+    else {
+      const n = catFind(cr.dataset.cat);
+      CAT_STAGE = n ? n.path.map((_, i) => n.path.slice(0, i + 1).join('/')) : [];
+    }
+    $('#catSearch').value = '';
+    renderCat();
+    return;
+  }
+  if (e.target.closest && e.target.closest('#catBtn')) { openCat($('#catPop').hidden); return; }
+  if (e.target.closest && (e.target.closest('#catClose') || e.target.closest('#catRoot'))) {
+    if (e.target.closest('#catRoot')) { CAT_STAGE = []; renderCat(); $('#catSearch').value = ''; }
+    else openCat(false);
+    return;
+  }
+  if (!e.target.closest || !e.target.closest('#catPop, #catBtn')) openCat(false);
+});
+
+$('#catSearch').addEventListener('input', (e) => {
+  const q = (e.target.value || '').trim();
+  if (!q) renderCat(); else renderCatHits(q);
+});
+$('#catSearch').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { openCat(false); $('#catBtn').focus(); }
+  if (e.key === 'Enter') {
+    const first = document.querySelector('#catCols .cat-hit, #catCols .cat-it');
+    if (first) first.click();
+  }
+});
+
 
 /* 采集：演示（秒级）与真实（后台限速）两条路 */
 function runBody() {
   const pending = ($('#kw').value || '').trim();
   if (pending) { addKws(pending.split(/[\s,，、]+/), false); $('#kw').value = ''; }
+  const cat = CAT_SEL || {};
   const body = { days: +$('#days').value, use_pro: $('#pro').checked,
-    template: {name: $('#tpl').value || '实习'} };
+    template: {name: $('#tpl').value || '实习', fields: cat.fields || [],
+               keywords: cat.keywords || [], description: cat.description || ''} };
   if (KWS.length) body.keywords = KWS.map(x => x.w);
   return body;
 }
@@ -1411,6 +1568,18 @@ if ($('#btnReportGo')) $('#btnReportGo').addEventListener('click', () => showTab
   if (seed) addKws(seed.split(/[\s,，、]+/), false);
   await showTab(location.hash.slice(1) || 'run');
   await loadTemplates();
+  // 深链：?cat=1 直接展开分类树，?catq=报关 直接看搜索结果（发给同事定位分类用）
+  const catq = new URLSearchParams(location.search);
+  if (catq.get('catpick')) {
+    const n = catFind(decodeURIComponent(catq.get('catpick')));
+    if (n && !(n.children || []).length) selectCat(n, true);
+  }
+  if (catq.get('cat') === '1') openCat(true);
+  if (catq.get('catq')) {
+    openCat(true);
+    $('#catSearch').value = catq.get('catq');
+    renderCatHits(catq.get('catq'));
+  }
   await loadLlmStatus();
   try {
     const d = await api('/api/sources');

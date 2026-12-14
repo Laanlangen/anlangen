@@ -71,7 +71,27 @@
     </div>
     <div class="row">
       <label><span>时间窗</span><select id="days"><option value="3">3 天</option><option value="5">5 天</option><option value="7" selected>1 周</option><option value="30">1 月</option></select></label>
-      <label><span>分类 / 模板</span><select id="tpl"></select></label>
+      <div class="field cat-field" id="catField">
+        <span>分类（逐级选：板块 › 类别 › 细分）</span>
+        <button type="button" id="catBtn" class="cat-btn" aria-haspopup="dialog" aria-expanded="false">
+          <b id="catName">实习</b>
+          <em id="catPath">求职升学 › 实习</em>
+          <i>切换</i>
+        </button>
+        <input type="hidden" id="tpl" value="实习">
+        <div class="cat-pop" id="catPop" hidden>
+          <div class="cat-pop-h">
+            <div class="cat-crumb" id="catCrumb"></div>
+            <input id="catSearch" placeholder="搜分类：报关 / LQA / 补贴…" autocomplete="off">
+            <button type="button" class="mini" id="catClose">收起</button>
+          </div>
+          <div class="cat-cols" id="catCols"></div>
+          <div class="cat-pop-f">
+            <span class="note" id="catNote"></span>
+            <button type="button" class="mini" id="catRoot">回到板块</button>
+          </div>
+        </div>
+      </div>
       <label><span>领域名（用于区分并行任务）</span><input id="jobLabel" placeholder="例：浙江实习 / 政策跟踪"></label>
       <label class="wide"><span>关键词（写一个回车就成词块；点 × 只删那一个）</span>
         <div class="kw-wrap">

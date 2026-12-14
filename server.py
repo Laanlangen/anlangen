@@ -104,6 +104,14 @@ def _build_template(tdata):
                 "政策": Template.policy}
     if tname in builtins:
         return builtins[tname]()
+    # 分类目录里的细分模板（报关合规 / LQA 审校…）——名字就是分类路径的末段
+    try:
+        from anlangen import catalog
+        for c in catalog.load():
+            if c["name"] == tname and c["fields"]:
+                return Template(c["name"], c["fields"], c["keywords"], c["description"])
+    except Exception:
+        pass
     for t in store.get_templates():
         if t.name == tname:
             return t
@@ -485,12 +493,18 @@ class Handler(BaseHTTPRequestHandler):
             })
             self._json(st)
             return
+        if path == "/api/categories":
+            # 分类树：前端逐层展开，不一次给两百项下拉
+            from anlangen import catalog
+            self._json({"tree": catalog.tree(), "nodes": len(catalog.load()),
+                        "leaves": len(catalog.leaves())})
+            return
         if path == "/api/templates":
             # 模板不再写死三个：分类目录有几个就有几个，现场换 data/categories.json 即换一套
             from anlangen import catalog
-            cats = catalog.load()
+            cats = catalog.leaves()      # 只有叶子能当模板：板块/类别没有字段
             from_cat = [Template(c["name"], c["fields"] or ["要点", "时间", "对象"],
-                                 c["keywords"], c.get("description") or (c["name"] + "模板")).to_dict()
+                                 c["keywords"], c["description"] or (c["name"] + "模板")).to_dict()
                         for c in cats]
             have = {t["name"] for t in from_cat}
             builtin = [t.to_dict() for t in (Template.internship(), Template.business(),
@@ -954,6 +968,12 @@ class Handler(BaseHTTPRequestHandler):
             engine = Engine(store=store)
             p = engine.infer_profile(text)
             self._json(p.to_dict())
+            return
+        if path == "/api/categories":
+            # 分类树：前端逐层展开，不一次给两百项下拉
+            from anlangen import catalog
+            self._json({"tree": catalog.tree(), "nodes": len(catalog.load()),
+                        "leaves": len(catalog.leaves())})
             return
         if path == "/api/templates":
             tdata = body.get("template", body)

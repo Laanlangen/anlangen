@@ -45,11 +45,12 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | POST | `/api/run` | 采集提炼 `{days, keywords, template}` |
 | GET | `/api/report` | 最近一份情报日报（Markdown） |
 | GET | `/api/audit` | 请求审计日志 |
-| GET | `/api/templates` | 模板列表：分类目录（`data/categories.json`，缺省 12 条）优先，内置三条只补缺，自定义最后 |
+| GET | `/api/categories` | 分类树 `{tree[{id,name,path,children,n,fields,keywords}], nodes, leaves}`；id 是路径（`商业经营/外贸/报关合规`），同名不同枝靠路径区分 |
+| GET | `/api/templates` | 模板列表：只取分类目录的叶子（板块/类别没有字段，不能当模板），内置三条只补缺，自定义最后 |
 | | ↳ 返回 `templates[{name,fields,keywords,description}]`、`custom`、`categories`（本次来自目录的条数） |
 | GET | `/api/llm/status` | 当前模型接入状态（provider / model / available） |
 | POST | `/api/expand` | 一句话需求 → 圈定信源内的检索词表 `{intent, template}`；返回 `{keywords, source, category?, note?}` |
-| | ↳ `source`：`llm`（模型）/ `dict`（命中分类词典，带 `category`）/ `split`（拆词兜底，永不为空）；最多 12 词 |
+| | ↳ `source`：`llm`（模型）/ `dict`（命中分类，带 `category` 与 `path`）/ `split`（拆词兜底，永不为空）；最多 12 词；命中父节点时词表并下级 |
 | GET | `/api/vision/providers` | 支持「看图」的服务商与默认视觉模型 |
 | POST | `/api/vision/parse` | 截图/文字 → 日程与待办。`{image?, text?, hint?}` + BYOK 头；无 Key 返回 `need_ocr` 让前端本地 OCR 后再传 `text` |
 | GET | `/api/calendar` | 时间段与待办 |

@@ -1,15 +1,16 @@
-"""分类目录：领域名 → 字段模板 + 初始关键词。
+"""分类目录（树）：板块 › 类别 › 细分 → 字段模板 + 初始关键词。
 
-为什么要有这一层：模板不该写死在代码里。用户的 100 多个分类是**数据**，
-换一份表就换一套模板，不需要改代码；领域名和模板是同一个条目的两个面。
+为什么是树而不是一张平表：用户的分类会到两三百条。两百项的下拉谁也找不到，
+所以数据按**路径**存（``分类路径`` 或 ``上级分类`` + ``分类``），界面逐层展开、
+可搜可回退；采集只认最后选中的那个节点。
 
 两份数据，近的优先：
-  1. ``data/categories.json``（现场替换，用 ``python -m anlangen.catalog --import 表.csv`` 导入）
-  2. ``anlangen/categories_seed.json``（出厂样例 12 条，仓库自带）
+  1. ``data/categories.json``（现场替换：``python -m anlangen.catalog --import 表.csv``）
+  2. ``anlangen/categories_seed.json``（出厂样例，五板块 30 多条）
 
-还有一条硬约束：**补全永远不许返回空**。旧规则词表是白名单，打「考研」不在表里就只剩
-「通知/公告」这类泛词，看起来像没反应。这里的兜底是「拆词 × 领域后缀」，
-先给词面，再让模型去补词义——模型不可用时也至少能采到东西。
+两条硬约束：
+- **同名不同枝**要能共存（「补贴」在商业经营和政务合规下是两个节点），所以节点 id 是路径。
+- **补全永不为空**：命中节点用它的词表（父节点则并下级的词），没命中就拆词 × 后缀。
 """
 
 from __future__ import annotations
@@ -28,15 +29,14 @@ SEED_FILE = os.path.join(_PKG, "categories_seed.json")
 _LOCK = threading.Lock()
 _CACHE = {"path": "", "mtime": None, "cats": []}
 
-# 兜底后缀：跟任何领域词拼起来都是「页面上真会出现的标题词」，不是无意义长尾
 _TAIL = ("通知", "公告", "要求", "条件", "时间", "名单", "流程", "公示")
 _SPLIT = re.compile(r"[\s,，、;；/|·的]+")
+_PATH_SEP = re.compile(r"\s*[/>›→]+\s*")
 _FILLER = ("最好", "我想", "帮我", "需要", "麻烦", "请问", "想要", "希望", "能不能", "有没有",
            "什么时候", "怎么", "如何", "哪些", "哪里", "多少", "是否", "可以")
 
 
 def data_file() -> str:
-    """现场可改的那份。默认 data/categories.json，可用环境变量指向别处。"""
     env = (os.environ.get("ANLANGEN_CATEGORIES") or "").strip()
     if env:
         return env
@@ -45,7 +45,7 @@ def data_file() -> str:
 
 def _clean_list(v, cap: int = 24) -> List[str]:
     if isinstance(v, str):
-        v = re.split(r"[|;；,，\s]+", v)
+        v = re.split(r"[|;；]+", v)
     out = []
     for x in (v or []):
         s = str(x or "").strip()
@@ -56,23 +56,124 @@ def _clean_list(v, cap: int = 24) -> List[str]:
     return out
 
 
+def _path_of(row: Dict) -> List[str]:
+    raw = row.get("path") or row.get("分类路径") or row.get("path_text")
+    if isinstance(raw, str):
+        return [x for x in _PATH_SEP.split(raw) if x]
+    if isinstance(raw, (list, tuple)):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    return []
+
+
 def _normalize(row: Dict) -> Optional[Dict]:
     name = str((row or {}).get("name") or (row or {}).get("分类") or "").strip()
     if not name:
         return None
     return {
-        "name": name,
-        "parent": str(row.get("parent") or row.get("上位分类") or "").strip(),
+        "name": name[:24],
         "aliases": _clean_list(row.get("aliases") or row.get("别名"), 8),
         "fields": _clean_list(row.get("fields") or row.get("字段模板"), 12),
         "keywords": _clean_list(row.get("keywords") or row.get("初始关键词"), 24),
         "sources": _clean_list(row.get("sources") or row.get("建议信源"), 8),
-        "description": str(row.get("description") or row.get("说明") or "").strip(),
+        "description": str(row.get("description") or row.get("说明") or "").strip()[:120],
+        "_path": _path_of(row),
+        "_parent": str(row.get("parent") or row.get("上级分类") or "").strip(),
     }
 
 
+def _resolve(rows: List[Dict]) -> List[Dict]:
+    """把「路径」和「上级分类名」两种写法解成统一 path，并去重（后来者覆盖）。"""
+    fixed: List[Dict] = []
+    by_name: Dict[str, Dict] = {}
+    by_id: Dict[str, Dict] = {}
+    rest: List[Dict] = []
+
+    def register(c: Dict) -> None:
+        c["path"] = list(c["_path"])
+        c["id"] = "/".join(c["path"])
+        by_id[c["id"]] = c
+        by_name.setdefault(c["name"], c)
+        fixed.append(c)
+
+    for c in rows:
+        if c["_path"]:
+            p = c["_path"]
+            if p[-1] != c["name"]:
+                p = p + [c["name"]]
+            c["_path"] = p
+            register(c)
+        else:
+            rest.append(c)
+
+    # 上级分类可能本身还没落位：多轮解析，最多 6 层
+    for _ in range(6):
+        if not rest:
+            break
+        left = []
+        progressed = False
+        for c in rest:
+            par = c["_parent"]
+            if not par:
+                c["_path"] = [c["name"]]
+                register(c)
+                progressed = True
+                continue
+            if "/" in par and par in by_id:
+                c["_path"] = by_id[par]["path"] + [c["name"]]
+            elif par in by_name:
+                c["_path"] = by_name[par]["path"] + [c["name"]]
+            elif _PATH_SEP.search(par):
+                c["_path"] = [x for x in _PATH_SEP.split(par) if x] + [c["name"]]
+            else:
+                left.append(c)
+                continue
+            register(c)
+            progressed = True
+        rest = left
+        if not progressed:
+            break
+    for c in rest:
+        c["_path"] = ([c["_parent"]] if c["_parent"] else []) + [c["name"]]
+        register(c)
+
+    # 路径里出现、但没单独给行的中间层自动补空节点（板块 / 类别）
+    # 否则「贸易/外贸/碳关税」会挂不到树上，前端第三层就点不出来
+    have = {c["id"]: c for c in fixed}
+    with_ph: List[Dict] = []
+    for c in fixed:
+        for i in range(1, len(c["path"])):
+            pid = "/".join(c["path"][:i])
+            if pid not in have:
+                ph = {"name": c["path"][i - 1], "aliases": [], "fields": [],
+                      "keywords": [], "sources": [], "description": "",
+                      "path": list(c["path"][:i]), "id": pid,
+                      "_path": list(c["path"][:i]), "_parent": ""}
+                have[pid] = ph
+                with_ph.append(ph)
+        with_ph.append(c)
+    fixed = with_ph
+
+    # 同 id 去重：保留后出现的（新表覆盖旧表）
+    order, keep = [], {}
+    for c in fixed:
+        if c["id"] not in keep:
+            order.append(c["id"])
+        keep[c["id"]] = c
+    out = []
+    for i, cid in enumerate(order):
+        c = keep[cid]
+        c["depth"] = len(c["path"]) - 1
+        c["parent_id"] = "/".join(c["path"][:-1])
+        c["children_ids"] = []
+        c["order"] = i
+        out.append(c)
+    for c in out:
+        if c["parent_id"] in keep:
+            keep[c["parent_id"]]["children_ids"].append(c["id"])
+    return out
+
+
 def load(path: Optional[str] = None) -> List[Dict]:
-    """读目录，带 mtime 缓存：现场改 JSON 不用重启。"""
     p = path or data_file()
     if not os.path.exists(p):
         p = SEED_FILE
@@ -89,30 +190,73 @@ def load(path: Optional[str] = None) -> List[Dict]:
         except (OSError, ValueError):
             return []
         rows = raw.get("categories") if isinstance(raw, dict) else raw
-        cats = [c for c in (_normalize(r) for r in (rows or [])) if c]
+        cats = _resolve([c for c in (_normalize(r) for r in (rows or [])) if c])
         _CACHE.update(path=p, mtime=mtime, cats=cats)
         return cats
+
+
+def leaves() -> List[Dict]:
+    return [c for c in load() if not c["children_ids"]]
 
 
 def names() -> List[str]:
     return [c["name"] for c in load()]
 
 
+def tree(path: Optional[str] = None) -> List[Dict]:
+    """嵌套结构：每层 `n` 是这一支的节点数，父节点 keywords 可能为空。"""
+    cats = load(path)
+    nodes = {}
+    for c in cats:
+        nodes[c["id"]] = {"id": c["id"], "name": c["name"], "path": c["path"],
+                          "aliases": c["aliases"], "fields": c["fields"],
+                          "keywords": c["keywords"], "description": c["description"],
+                          "children": [], "n": 1}
+    roots = []
+    for c in cats:
+        n = nodes[c["id"]]
+        par = nodes.get(c["parent_id"])
+        if par:
+            par["children"].append(n)
+            par["n"] += 1
+        else:
+            roots.append(n)
+    return roots
+
+
+def _walk(node: Dict):
+    yield node
+    for ch in node.get("children") or []:
+        yield from _walk(ch)
+
+
 def match(text: str) -> Optional[Dict]:
-    """最长命中：文本里出现的分类名/别名，取最长那个（「考研报名」优先于「考研」）。"""
+    """文本里出现的节点名/别名，取最长那个；同长取更深的那枝。"""
     text = (text or "").strip()
     if not text:
         return None
-    best, best_len = None, 0
+    best, best_key = None, -1
     for c in load():
         for key in [c["name"]] + c["aliases"]:
-            if key and key in text and len(key) > best_len:
-                best, best_len = c, len(key)
+            if key and key in text:
+                score = len(key) * 10 + c["depth"]
+                if score > best_key:
+                    best, best_key = c, score
     return best
 
 
+def _descendant_words(node: Dict) -> List[str]:
+    out: List[str] = []
+    for x in _walk(node):
+        if x is node:
+            continue
+        for k in (x.get("keywords") or []) + [x.get("name") or ""]:
+            if k and k not in out:
+                out.append(k)
+    return out
+
+
 def _words(text: str) -> List[str]:
-    """把一句需求拆成能当检索词的小段：去掉「最好/我想/帮我」这类口语壳。"""
     out = []
     for w in _SPLIT.split(text or ""):
         w = w.strip()
@@ -125,11 +269,7 @@ def _words(text: str) -> List[str]:
 
 
 def expand(text: str, limit: int = 12) -> Dict:
-    """一句需求/一个领域词 → 关键词表。命中分类就用分类词表，没命中就拆词补后缀。
-
-    返回 ``category`` 让前端能说清「这批词是词典给的还是拆出来的」——
-    黑箱是上一版最招人烦的地方。
-    """
+    """一句需求/一个分类词 → 关键词表；返回命中节点与路径，前端才能说清来源。"""
     text = (text or "").strip()
     limit = max(4, min(24, limit))
     cat = match(text)
@@ -146,6 +286,11 @@ def expand(text: str, limit: int = 12) -> Dict:
     if cat:
         for k in cat["keywords"]:
             push(k)
+        if not cat["keywords"]:
+            # 父节点：并下级的词，别让「外贸」这种一级词点下去是空的
+            node = _find_node(cat["id"])
+            for k in (_descendant_words(node) if node else []):
+                push(k)
         for a in cat["aliases"]:
             push(a)
     else:
@@ -157,13 +302,23 @@ def expand(text: str, limit: int = 12) -> Dict:
     if text and len(text) <= 10:
         push(text)
     return {"keywords": kws[:limit], "category": cat["name"] if cat else "",
+            "path": cat["path"] if cat else [], "id": cat["id"] if cat else "",
             "source": "dict" if cat else "split"}
 
 
+def _find_node(cid: str) -> Optional[Dict]:
+    for root in tree():
+        for n in _walk(root):
+            if n["id"] == cid:
+                return n
+    return None
+
+
 # ---------------------------------------------------------------- 导入
-_CSV_COLS = {"name": ("分类", "name", "领域名", "模板"),
+_CSV_COLS = {"path": ("分类路径", "路径", "path"),
+             "name": ("分类", "领域名", "name", "模板"),
+             "parent": ("上级分类", "parent"),
              "aliases": ("别名", "aliases"),
-             "parent": ("上位分类", "parent"),
              "fields": ("字段模板", "fields"),
              "keywords": ("初始关键词", "keywords", "关键词"),
              "sources": ("建议信源", "sources"),
@@ -171,12 +326,12 @@ _CSV_COLS = {"name": ("分类", "name", "领域名", "模板"),
 
 
 def read_table(path: str) -> List[Dict]:
-    """CSV / JSON 都能吃。CSV 允许中文表头，分隔符在单元格里用 | 或 ; 。"""
+    """CSV / JSON 都吃。层级用「分类路径」（板块/类别/细分）或「上级分类 + 分类」。"""
     if path.lower().endswith(".json"):
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
         rows = raw.get("categories") if isinstance(raw, dict) else raw
-        return [c for c in (_normalize(r) for r in (rows or [])) if c]
+        return _resolve([c for c in (_normalize(r) for r in (rows or [])) if c])
     rows = []
     with open(path, encoding="utf-8-sig", newline="") as f:
         for raw in csv.DictReader(f):
@@ -189,14 +344,20 @@ def read_table(path: str) -> List[Dict]:
             n = _normalize(row)
             if n:
                 rows.append(n)
-    return rows
+    return _resolve(rows)
+
+
+def _strip(c: Dict) -> Dict:
+    return {k: c[k] for k in ("name", "aliases", "fields", "keywords", "sources",
+                              "description", "path")}
 
 
 def save(cats: List[Dict], path: Optional[str] = None) -> str:
     p = path or data_file()
     os.makedirs(os.path.dirname(p), exist_ok=True)
     payload = {"_note": "由 python -m anlangen.catalog --import 生成；改完即时生效（按 mtime 重载）。",
-               "version": 1, "categories": cats}
+               "version": 2,
+               "categories": [dict(_strip(c), path=c["path"]) for c in cats]}
     with open(p, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
     with _LOCK:
@@ -205,29 +366,36 @@ def save(cats: List[Dict], path: Optional[str] = None) -> str:
 
 
 def merge(old: List[Dict], new: List[Dict]) -> List[Dict]:
-    """按 name 覆盖：新表是准，旧表里新表没有的保留（导入不该删掉别人加的分类）。"""
-    by = {c["name"]: c for c in old}
-    order = [c["name"] for c in old]
+    """按路径覆盖：新表为准，旧表里新表没有的保留（导入不该删掉别人加的分类）。"""
+    by = {c["id"]: c for c in old}
+    order = [c["id"] for c in old]
     for c in new:
-        if c["name"] not in by:
-            order.append(c["name"])
-        by[c["name"]] = c
-    return [by[n] for n in order]
+        if c["id"] not in by:
+            order.append(c["id"])
+        by[c["id"]] = c
+    return [by[i] for i in order]
 
 
 def _main(argv: List[str]) -> int:
-    if not argv or argv[0] in ("-l", "--list"):
-        cats = load()
-        for c in cats:
-            print("%-6s %-4s %2d 字段 %2d 词  %s" % (c["name"], c["parent"] or "-",
-                                                   len(c["fields"]), len(c["keywords"]),
-                                                   c["description"]))
-        print("共 %d 条 · %s" % (len(cats), data_file()))
+    if not argv or argv[0] in ("-l", "--list", "-t", "--tree"):
+        roots = tree()
+        total = [0]
+
+        def show(n: Dict, d: int) -> None:
+            total[0] += 1
+            print("%s%s%s  %s" % ("  " * d, "└ " if d else "", n["name"],
+                                  ("%d 词" % len(n["keywords"])) if n["keywords"] else
+                                  ("%d 项" % n["n"])))
+            for ch in n["children"]:
+                show(ch, d + 1)
+        for r in roots:
+            show(r, 0)
+        print("共 %d 个节点 · 叶子 %d · %s" % (total[0], len(leaves()), data_file()))
         return 0
     if argv[0] in ("-i", "--import") and len(argv) > 1:
         new = read_table(argv[1])
         if not new:
-            print("没读到分类：表头要有 分类/初始关键词 两列（可用 | 分隔多个值）")
+            print("没读到分类：表头至少要有 分类（或 分类路径）与 初始关键词")
             return 1
         out = save(merge(load(), new))
         print("导入 %d 条 · 现有 %d 条 · %s" % (len(new), len(load(out)), out))
