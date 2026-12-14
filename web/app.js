@@ -82,6 +82,18 @@ async function showTab(name) {
 $$('.tab').forEach(tab => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
 window.addEventListener('hashchange', () => showTab(location.hash.slice(1) || 'run'));
 
+/* 补全来源：模型 / 分类词典 / 拆词兜底。说清来源，别让人对着空词表猜 */
+function srcLabel(r) {
+  if (r.source === 'llm') return '模型：' + (r.model || '已接入');
+  if (r.source === 'dict') return '分类词典「' + (r.category || '') + '」（未用模型）';
+  return '未命中分类，按词面拆词（配模型可补词义）';
+}
+function srcShort(r) {
+  if (r.source === 'llm') return '模型扩展';
+  if (r.source === 'dict') return '词典「' + (r.category || '') + '」';
+  return '拆词补全';
+}
+
 /* 模板下拉 */
 async function loadTemplates() {
   const d = await api('/api/templates');
@@ -112,10 +124,8 @@ $('#btnExpand').addEventListener('click', async () => {
     const kws = r.keywords || [];
     KWS = [];
     addKws(kws, r.source === 'llm');
-    status((r.source === 'llm' ? '模型扩展' : '规则降级') + ' · ' + kws.length + ' 词');
-    $('#llmNote').textContent = r.source === 'llm'
-      ? ('模型：' + (r.model || '已接入'))
-      : '模型：未配置，已用规则词表';
+    status(srcShort(r) + ' · ' + kws.length + ' 词');
+    $('#llmNote').textContent = srcLabel(r);
   } catch (e) {
     $('#result').innerHTML = '<p class="empty">扩展失败：' + esc(e) + '</p>';
     status('扩展失败');
@@ -166,10 +176,9 @@ async function borrowKeywords(text) {
       body:{intent: text, template: $('#tpl').value || ''}});
     const n = addKws(r.keywords || [], r.source === 'llm');
     if (!n) return;
-    status((r.source === 'llm' ? '模型借喻 +' : '规则补全 +') + n + ' 词' +
-           (r.source === 'rule' && KWS.length ? '（未接 Key 也能跑，只是词更粗）' : ''));
+    status(srcShort(r) + ' +' + n + ' 词');
     const note = $('#llmNote');
-    if (note && r.source === 'llm') note.textContent = '模型：' + (r.model || '已接入');
+    if (note) note.textContent = srcLabel(r);
   } catch (e) { /* 静默：补全失败不影响手打 */ }
   finally { BORROW_BUSY = false; }
 }

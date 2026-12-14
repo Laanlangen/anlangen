@@ -362,6 +362,18 @@ class Handler(BaseHTTPRequestHandler):
             days = int((qs.get("days") or ["7"])[0])
             self._json(store.enterprise_overview(max(1, min(90, days))))
             return
+        if path == "/api/enterprise/trace":
+            # 动作流水单独开一口：按人/按类都是在服务端筛，前端不用先拿全量再过滤
+            if not _admin_ok(self, qs):
+                self._json({"error": "需要企业令牌。见 data/admin_token.txt"}, 403)
+                return
+            days = int((qs.get("days") or ["7"])[0])
+            limit = int((qs.get("limit") or ["300"])[0])
+            self._json(store.enterprise_trace(
+                max(1, min(90, days)),
+                (qs.get("who") or [""])[0], (qs.get("group") or [""])[0],
+                max(20, min(600, limit))))
+            return
         if path == "/api/console/overview":
             if not _admin_ok(self, qs):
                 self._json({"error": "需要管理者令牌。见启动日志或 data/admin_token.txt"}, 403)
@@ -474,11 +486,19 @@ class Handler(BaseHTTPRequestHandler):
             self._json(st)
             return
         if path == "/api/templates":
-            builtin = [Template.internship().to_dict(), Template.business().to_dict(),
-                       Template.policy().to_dict()]
-            custom = [t.to_dict() for t in store.get_templates()]
-            self._json({"templates": builtin + custom,
-                        "custom": custom})
+            # 模板不再写死三个：分类目录有几个就有几个，现场换 data/categories.json 即换一套
+            from anlangen import catalog
+            cats = catalog.load()
+            from_cat = [Template(c["name"], c["fields"] or ["要点", "时间", "对象"],
+                                 c["keywords"], c.get("description") or (c["name"] + "模板")).to_dict()
+                        for c in cats]
+            have = {t["name"] for t in from_cat}
+            builtin = [t.to_dict() for t in (Template.internship(), Template.business(),
+                                             Template.policy()) if t.name not in have]
+            custom = [t.to_dict() for t in store.get_templates()
+                      if t.name not in {x["name"] for x in from_cat}]
+            self._json({"templates": from_cat + builtin + custom,
+                        "custom": custom, "categories": len(from_cat)})
             return
         if path == "/api/report":
             # 每个人只看自己采出来的日报；没有就是空，绝不预置别人的内容
@@ -813,8 +833,11 @@ class Handler(BaseHTTPRequestHandler):
                                 "model": llm._cfg_with(byok)["model"]})
                 else:
                     from anlangen.pro import KeywordBorrow
-                    self._json({"keywords": KeywordBorrow().expand(intent), "source": "rule",
-                                "note": "你填的 Key 调用失败（额度/网络/模型名），已降级到规则词表"})
+                    kb = KeywordBorrow()
+                    self._json({"keywords": kb.expand(intent), "source": kb.source,
+                                "category": kb.category,
+                                "note": "你填的 Key 调用失败（额度/网络/模型名），已降级到"
+                                        "分类词典/拆词"})
                 return
             allow, why = _llm_gate(ip) if llm.available() else (False, "")
             kws = None
@@ -827,14 +850,18 @@ class Handler(BaseHTTPRequestHandler):
                             "used_today": _llm_usage["total"], "daily_cap": _LLM_DAILY_CAP})
             else:
                 from anlangen.pro import KeywordBorrow
-                fallback = KeywordBorrow().expand(intent)
+                kb = KeywordBorrow()
+                fallback = kb.expand(intent)
                 if why:
                     note = why
                 elif llm.available():
-                    note = "模型调用失败或超时，已降级到规则词表"
+                    note = "模型调用失败或超时，已降级到分类词典/拆词"
+                elif kb.source == "dict":
+                    note = "未配置模型密钥：命中分类「%s」，用该分类的词表" % kb.category
                 else:
-                    note = "未配置模型密钥，已用规则词表降级"
-                self._json({"keywords": fallback, "source": "rule", "note": note})
+                    note = "未配置模型密钥：没命中分类，按词面拆词补全"
+                self._json({"keywords": fallback, "source": kb.source,
+                            "category": kb.category, "note": note})
             return
         if path == "/api/vision/parse":
             # 截图 → 日程/待办。两条路：BYOK 视觉模型（花调用者自己的钱），

@@ -35,25 +35,38 @@ class KeywordBorrow:
     def __init__(self, llm_callable: Optional[Callable[[str], List[str]]] = None):
         # llm_callable: 输入自然语言需求，输出关键词列表。由调用方注入任意模型。
         self.llm = llm_callable
+        self.source = "rule"      # llm / dict（命中分类词典）/ split（拆词兜底）/ rule
+        self.category = ""        # 命中的分类名，给前端说清「这批词哪来的」
 
     def expand(self, user_intent: str) -> List[str]:
-        """从用户意图扩展出检索关键词。"""
+        """从用户意图扩展出检索关键词。模型优先，其次分类词典，最后拆词兜底。"""
+        self.source, self.category = "rule", ""
         if self.llm:
             try:
                 kws = self.llm(user_intent)
                 if kws:
+                    self.source = "llm"
                     return list(dict.fromkeys(kws))
             except Exception:
                 pass  # LLM 不可用时降级
         return self._rule_expand(user_intent)
 
     def _rule_expand(self, text: str) -> List[str]:
-        """没接模型时的兜底：命中词的近义 + 原句实词 + 通用页标题词。
+        """没接模型时的兜底：分类词典 → 旧同义词 → 拆词 × 后缀。
 
-        宁可给 10 个干净的，也不要给 26 个「浙江国公告」这种拼出来的废词——
-        词块能逐个删，但垃圾词会让人一个个点到烦。
+        上一版是白名单：打「考研」不在表里，就只剩「通知/公告」几个泛词，看起来像没反应。
+        现在任何词都能拆出「词 + 通知/公告/要求…」，再叠上分类词表，永远不为空。
+        宁可给 12 个干净的，也不要给 26 个「浙江国公告」这种拼出来的废词。
         """
-        out: List[str] = []
+        try:
+            from ..catalog import expand as cat_expand
+            got = cat_expand(text, limit=12)
+        except Exception:
+            got = {"keywords": [], "category": "", "source": "rule"}
+        self.category = got.get("category") or ""
+        self.source = got.get("source") or "rule"
+
+        out: List[str] = list(got.get("keywords") or [])
         for seed, syns in _SYNONYMS.items():
             if seed in text:
                 out.append(seed)
@@ -68,7 +81,12 @@ class KeywordBorrow:
         if len(text) <= 8 and len(text) >= 2:
             out.append(text)                     # 短句整句本身也是个好词
         out.extend(["截止时间", "报名入口", "结果公示"])   # 页标题里常见的落点词
-        return list(dict.fromkeys([w for w in out if 2 <= len(w) <= 10]))[:18]
+        seen, keep = set(), []
+        for w in out:
+            if 2 <= len(w) <= 24 and w not in seen:
+                seen.add(w)
+                keep.append(w)
+        return keep[:12]
 
     @staticmethod
     def scope_guard(allowed_domains: List[str], url: str) -> bool:

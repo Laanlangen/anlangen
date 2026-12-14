@@ -8,7 +8,9 @@ let TOKEN = URL_TOKEN || localStorage.getItem(LS) || '';
 let DAYS = 7, DATA = null, TIMER = null;
 let MODE = new URLSearchParams(location.search).get('mode')
   || localStorage.getItem('anlangen.ent.mode') || 'brief';
-let TRACE_WHO = '', TRACE_WHAT = '';
+const TRACE_QS = new URLSearchParams(location.search);
+let TRACE_WHO = TRACE_QS.get('who') || '';
+let TRACE_GROUP = TRACE_QS.get('group') || '';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g,
@@ -265,7 +267,7 @@ function render(d) {
 
   renderBrief(d);
   renderCompare(d);
-  renderTrace(d);
+  if (MODE === 'trace') renderTrace();
 
   $('#wins').innerHTML = [1, 3, 7, 14, 30].map(n =>
     `<button data-d="${n}" class="${n === DAYS ? 'on' : ''}">${n} 天</button>`).join('');
@@ -282,6 +284,7 @@ function applyMode(m, keepScroll) {
   document.querySelectorAll('#modes button').forEach(b =>
     b.classList.toggle('on', b.dataset.m === m));
   if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
+  if (m === 'trace' && DATA) renderTrace();
 }
 
 /* 汇报：把数字读成句子。老板不读表格 */
@@ -368,29 +371,60 @@ function renderCompare(d) {
     : '<p class="risk-empty">暂无成员。</p>';
 }
 
-/* 追踪：动作流水，可按人和类型筛 */
-function renderTrace(d) {
-  const all = d.timeline || [];
-  const whoSel = $('#traceWho');
-  const names = [];
-  all.forEach(x => { if (x.who && names.indexOf(x.who) < 0) names.push(x.who); });
-  const cur = TRACE_WHO;
-  whoSel.innerHTML = '<option value="">全部</option>' +
-    names.map(n => '<option value="' + esc(n) + '"' +
-      (n === cur ? ' selected' : '') + '>' + esc(n) + '</option>').join('');
+/* 追踪：动作流水。时间 → 人 → 动作 → 对象 → 项目 → 备注
+   筛在服务端做，前端不先揽全量；人和各类的计数始终是全窗口的，筛完不会缩水 */
+async function renderTrace() {
+  $('#traceNote').textContent = '载入流水…';
+  let d;
+  try {
+    d = await get('/api/enterprise/trace?days=' + DAYS +
+      (TRACE_WHO ? '&who=' + encodeURIComponent(TRACE_WHO) : '') +
+      (TRACE_GROUP ? '&group=' + encodeURIComponent(TRACE_GROUP) : ''));
+  } catch (e) {
+    $('#traceNote').textContent = '流水载入失败：' + e.message;
+    return;
+  }
+  if (TRACE_WHO && !(d.people || []).some(x => x.pid === TRACE_WHO)) TRACE_WHO = '';
 
-  const list = all.filter(x => (!TRACE_WHO || x.who === TRACE_WHO) &&
-    (!TRACE_WHAT || x.cls === TRACE_WHAT || (TRACE_WHAT === 'read' && x.what === '已读')));
-  $('#traceNote').textContent = list.length + ' / ' + all.length + ' 条';
-  $('#timeline').innerHTML = list.length ? '<table class="tl"><tbody>' +
-    list.map(x => '<tr>' +
-      '<td class="ts">' + esc((x.ts || '').replace('T', ' ').slice(5, 16)) + '</td>' +
-      '<td class="who"><b>' + esc(x.who) + '</b></td>' +
-      '<td class="act"><span class="' + (x.cls || '') + '">' + esc(x.what) + '</span></td>' +
-      '<td class="ttl">' + esc((x.title || '').slice(0, 60)) +
-      (x.progress != null && x.progress > 0 ? ' <span style="color:var(--ink-2);font-size:10px">'
-        + x.progress + '%</span>' : '') + '</td>' +
-      '<td class="pj">' + esc(x.project || '') + '</td></tr>').join('') + '</tbody></table>'
+  $('#traceWho').innerHTML = '<option value="">全部人 · ' + (d.all || 0) + ' 条</option>' +
+    (d.people || []).map(p => '<option value="' + esc(p.pid) + '"' +
+      (p.pid === TRACE_WHO ? ' selected' : '') + '>' + esc(p.who) + ' · ' + p.n + '</option>').join('');
+
+  $('#traceKinds').innerHTML = [{ g: '', label: '全部' }].concat(d.kinds || []).map(k =>
+    '<button data-g="' + esc(k.g) + '" class="' + (k.g === TRACE_GROUP ? 'on' : '') +
+    (k.n ? '' : ' zero') + '">' + esc(k.label) +
+    (k.g ? '<i>' + k.n + '</i>' : '') + '</button>').join('');
+
+  const p = (d.people || []).filter(x => x.pid === TRACE_WHO)[0];
+  const pv = $('#tracePerson');
+  if (p) {
+    pv.hidden = false;
+    pv.innerHTML = '<b>' + esc(p.who) + '</b>' +
+      [['dispatch', '下达'], ['read', '已读'], ['ack', '确认'],
+       ['deliver', '交付'], ['collect', '采集']]
+        .map(it => '<span>' + it[1] + '<i>' + (p[it[0]] || 0) + '</i></span>').join('') +
+      '<em>本窗口共 ' + p.n + ' 个动作，下面是逐条记录</em>';
+  } else pv.hidden = true;
+
+  const rows = d.rows || [];
+  const q = new URLSearchParams(location.search);
+  if (TRACE_WHO) q.set('who', TRACE_WHO); else q.delete('who');
+  if (TRACE_GROUP) q.set('group', TRACE_GROUP); else q.delete('group');
+  history.replaceState(null, '', location.pathname + '?' + q.toString());
+  $('#traceNote').textContent = (d.shown || 0) + ' / ' + (d.total || 0) + ' 条' +
+    (d.total > d.shown ? '（只显示最近 ' + d.shown + ' 条，请按人或按类收窄）' : '');
+  $('#timeline').innerHTML = rows.length
+    ? '<table class="tl"><thead><tr><th>时间</th><th>人</th><th>动作</th>' +
+      '<th>对象</th><th>项目</th><th>备注</th></tr></thead><tbody>' +
+      rows.map(x => '<tr>' +
+        '<td class="ts">' + esc((x.ts || '').replace('T', ' ').slice(5, 16)) + '</td>' +
+        '<td class="who"><b>' + esc(x.who) + '</b></td>' +
+        '<td class="act"><span class="' + (x.cls || '') + '">' + esc(x.what) + '</span></td>' +
+        '<td class="ttl">' + esc((x.title || '').slice(0, 60)) +
+        (x.progress != null && x.progress > 0
+          ? ' <span class="pg">' + x.progress + '%</span>' : '') + '</td>' +
+        '<td class="pj">' + (x.project ? esc(x.project) : '—') + '</td>' +
+        '<td class="nt">' + esc(x.note || '') + '</td></tr>').join('') + '</tbody></table>'
     : '<p class="tl-empty">这个筛选下没有动作。</p>';
 }
 
@@ -440,10 +474,13 @@ document.addEventListener('click', (e) => {
   if (b) applyMode(b.dataset.m);
 });
 if ($('#traceWho')) $('#traceWho').addEventListener('change', (e) => {
-  TRACE_WHO = e.target.value; if (DATA) renderTrace(DATA);
+  TRACE_WHO = e.target.value; renderTrace();
 });
-if ($('#traceWhat')) $('#traceWhat').addEventListener('change', (e) => {
-  TRACE_WHAT = e.target.value; if (DATA) renderTrace(DATA);
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('#traceKinds button');
+  if (!b) return;
+  TRACE_GROUP = b.dataset.g || '';
+  renderTrace();
 });
 function briefText() {
   if (!DATA) return '';

@@ -79,17 +79,13 @@
   <!-- 03 追踪：谁在什么时候做了什么 -->
   <section class="sect" data-m="trace">
     <div class="sect-h"><span class="idx">05</span><h2>动作流水</h2>
-      <em>下达、已读、确认、交付、采集，逐条带项目名</em></div>
+      <em>下达、已读、确认、交付、采集，逐条带项目名；点一个人，就是他的全链路</em></div>
     <div class="trace-bar">
-      <label><span>看谁</span><select id="traceWho"><option value="">全部</option></select></label>
-      <label><span>看哪类</span><select id="traceWhat">
-        <option value="">全部动作</option>
-        <option value="task">下达</option>
-        <option value="read">已读 / 确认</option>
-        <option value="ok">交付 / 采集</option>
-      </select></label>
+      <label><span>看谁</span><select id="traceWho"><option value="">全部人</option></select></label>
+      <div class="trace-kinds" id="traceKinds"></div>
       <span class="note" id="traceNote"></span>
     </div>
+    <div class="trace-person" id="tracePerson" hidden></div>
     <div class="card nopad" id="timeline"></div>
   </section>
 

@@ -1095,6 +1095,124 @@ class Store:
                             " AND e.ts>=? AND e.ts<?"),
             }
 
+    # 动作 → (中文, 样式, 大类)。大类只用来筛，不用来算分
+    _TRACE = {
+        "task": ("下达", "task", "dispatch"), "doc": ("下达", "task", "dispatch"),
+        "dispatch": ("下发", "task", "dispatch"),
+        "digest": ("交付", "ok", "deliver"), "deliver": ("交付提炼", "ok", "deliver"),
+        "read": ("已读", "", "read"), "ack": ("确认", "ok", "ack"),
+        "run_start": ("采集", "ok", "collect"), "run": ("采集", "ok", "collect"),
+        "add_source": ("加信源", "", "collect"), "import_sites": ("导入信源", "", "collect"),
+        "note": ("留言", "", "other"), "progress": ("改进度", "", "other"),
+        "group_join": ("加入组", "", "other"), "group_create": ("建组", "", "other"),
+    }
+    _TRACE_GROUPS = (("dispatch", "下达"), ("read", "已读"), ("ack", "确认"),
+                     ("deliver", "交付"), ("collect", "采集"), ("other", "其他"))
+
+    def enterprise_trace(self, days: int = 7, who: str = "", group: str = "",
+                         limit: int = 300) -> Dict:
+        """动作流水：把 group_posts / group_reads / events 三张表摊成同一种行。
+
+        - 每行都带 project：下达/交付取小组的项目名，采集取任务名，连不上就留空。
+        - who 按 pid 精确筛（显示名可能重名，例如两个「李工」）。
+        - 人计数与动作计数始终是本窗口全量，不随筛选缩水——否则「筛完只剩 2 条」
+          会被误读成数据丢了。
+        """
+        days = max(1, min(90, 7 if days is None else int(days)))
+        limit = max(20, min(600, 300 if limit is None else int(limit)))
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        with self._lock:
+            posts = [dict(r) for r in self._conn.execute(
+                "SELECT p.ts AS ts, p.sender AS pid,"
+                " COALESCE(NULLIF(p.sender_name,''), m.shown, p.sender, '') AS who,"
+                " p.kind AS kind, p.title AS title, p.due AS due, '' AS note,"
+                " NULL AS progress, COALESCE(g.project, g.name, '') AS project"
+                " FROM group_posts p LEFT JOIN groups g ON g.gid=p.gid"
+                " LEFT JOIN group_members m ON m.person=p.sender AND m.gid=p.gid"
+                " WHERE p.ts>=? ORDER BY p.ts DESC LIMIT 600", (since,)).fetchall()]
+            reads = [dict(r) for r in self._conn.execute(
+                "SELECT COALESCE(r.ack_at, r.read_at) AS ts, r.person AS pid,"
+                " COALESCE(NULLIF(m.shown,''), r.person) AS who,"
+                " CASE WHEN r.ack_at IS NOT NULL THEN 'ack' ELSE 'read' END AS kind,"
+                " p.title AS title, '' AS note, r.progress AS progress,"
+                " '' AS due, COALESCE(g.project, g.name, '') AS project"
+                " FROM group_reads r JOIN group_posts p ON p.id=r.post_id"
+                " LEFT JOIN groups g ON g.gid=p.gid"
+                " LEFT JOIN group_members m ON m.person=r.person AND m.gid=p.gid"
+                " WHERE COALESCE(r.ack_at, r.read_at)>=? AND r.person<>p.sender"
+                " ORDER BY ts DESC LIMIT 600", (since,)).fetchall()]
+            events = [dict(r) for r in self._conn.execute(
+                "SELECT e.ts AS ts, v.person AS pid,"
+                " COALESCE(NULLIF(v.label,''), v.person) AS who,"
+                " e.kind AS kind, CAST(e.detail AS TEXT) AS note,"
+                " '' AS title, '' AS due, NULL AS progress, '' AS project"
+                " FROM events e JOIN visits v ON v.vid=e.vid"
+                " WHERE e.ts>=? AND v.person<>'anon'"
+                " AND e.kind IN ('run_start','run','add_source','import_sites')"
+                " ORDER BY e.ts DESC LIMIT 600", (since,)).fetchall()]
+
+        rows = []
+        for r in posts + reads + events:
+            kind = r.get("kind") or ""
+            label, cls, grp = self._TRACE.get(kind, (kind, "", "other"))
+            project = r.get("project") or ""
+            title = r.get("title") or ""
+            note = (r.get("note") or "").strip()
+            if kind in ("run_start", "run") and note:
+                # detail = "任务名|7d"：任务名就是这次采集的项目名，跨度放备注
+                parts = note.split("|", 1)
+                project = project or parts[0].strip()
+                note = parts[1].strip() if len(parts) > 1 else ""
+            if kind in ("add_source", "import_sites") and note:
+                # 加信源没有项目，但「对象」那一列要能看出加的是哪个站
+                try:
+                    title = urlparse(note).netloc.replace("www.", "") or note[:60]
+                except ValueError:
+                    title = note[:60]
+                note = ""
+            rows.append({"ts": r.get("ts") or "", "pid": r.get("pid") or "",
+                         "who": r.get("who") or "—", "kind": kind, "what": label,
+                         "cls": cls, "group": grp, "title": title,
+                         "project": project, "note": note[:80],
+                         "due": r.get("due") or "", "progress": r.get("progress")})
+        rows = [x for x in rows if x["ts"]]
+        rows.sort(key=lambda x: (x["ts"], x["pid"]), reverse=True)
+
+        people = {}
+        kinds = {g: 0 for g, _ in self._TRACE_GROUPS}
+        for x in rows:
+            p = people.get(x["pid"])
+            if not p:
+                p = people[x["pid"]] = {"pid": x["pid"], "who": x["who"], "n": 0,
+                                        "dispatch": 0, "read": 0, "ack": 0,
+                                        "deliver": 0, "collect": 0}
+            p["n"] += 1
+            if x["group"] == "ack":
+                p["ack"] += 1
+                p["read"] += 1        # 已读含确认，跟交付漏斗同口径
+            elif x["group"] in p:
+                p[x["group"]] += 1
+            if x["group"] == "ack":
+                kinds["ack"] += 1
+                kinds["read"] += 1    # 大类计数与人员计数同一口径
+            elif x["group"] in kinds:
+                kinds[x["group"]] += 1
+
+        sel = rows
+        if who:
+            sel = [x for x in sel if x["pid"] == who]
+        if group:
+            sel = [x for x in sel if x["group"] == group]
+        return {
+            "window": {"days": days, "since": since, "start": since[:10],
+                       "end": datetime.now().date().isoformat()},
+            "rows": sel[:limit],
+            "total": len(sel), "all": len(rows), "limit": limit,
+            "people": sorted(people.values(), key=lambda p: (-p["n"], p["who"])),
+            "kinds": [{"g": g, "label": lb, "n": kinds[g]} for g, lb in self._TRACE_GROUPS],
+            "who": who, "group": group,
+        }
+
     def enterprise_overview(self, days: int = 7) -> Dict:
         """企业版：多维度汇总。
 

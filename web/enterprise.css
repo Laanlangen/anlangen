@@ -259,23 +259,47 @@ body.ent{background:var(--paper);font-size:12px}
 .trace-bar select{border:1px solid var(--line);background:var(--paper-2);color:var(--ink);
   font-family:var(--font);font-size:11px;padding:5px 8px;min-width:120px}
 .trace-bar .note{margin-left:auto;font-size:10px;color:var(--ink-2)}
-.tl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+/* 动作大类：按钮带计数，0 的压暗但仍可点（点了能确认「确实没有」） */
+.trace-kinds{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.trace-kinds button{font-family:var(--font);font-size:10px;line-height:1;padding:5px 8px;
+  border:1px solid var(--line);background:transparent;color:var(--ink-2);cursor:pointer}
+.trace-kinds button i{font-style:normal;font-family:ui-monospace,monospace;font-size:9px;
+  margin-left:5px;color:var(--ink-2);opacity:.75}
+.trace-kinds button:hover{border-color:var(--ink-2);color:var(--ink)}
+.trace-kinds button.on{background:var(--accent);border-color:var(--accent);color:var(--paper)}
+.trace-kinds button.on i{color:var(--paper);opacity:.85}
+.trace-kinds button.zero{opacity:.45}
+/* 选中一个人：他的链路一眼看完，再往下才是逐条 */
+.trace-person{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;padding:8px 10px;
+  margin:0 0 8px;border-left:2px solid var(--accent);background:var(--paper-2)}
+.trace-person b{font-size:12px;font-weight:500}
+.trace-person span{font-size:10px;color:var(--ink-2)}
+.trace-person span i{font-style:normal;font-family:ui-monospace,monospace;font-size:12px;
+  color:var(--ink);margin-left:4px}
+.trace-person em{font-style:normal;font-size:10px;color:var(--ink-2);margin-left:auto}
+.tl thead th{font-size:9px;font-weight:400;letter-spacing:.5px;color:var(--ink-2);
+  text-align:left;padding:0 10px 5px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tl{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;table-layout:fixed}
 .tl td{border-bottom:1px solid var(--line);padding:6px 10px;font-size:11px;vertical-align:top}
 .tl tr:last-child td{border-bottom:none}
-.tl .ts{width:104px;font-family:ui-monospace,monospace;font-size:10px;color:var(--ink-2);
+.tl .ts{width:106px;font-family:ui-monospace,monospace;font-size:10px;color:var(--ink-2);
   white-space:nowrap}
-.tl .who{width:70px;white-space:nowrap}
+.tl .who{width:112px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tl .who b{font-weight:500}
-.tl .act{width:64px;white-space:nowrap}
+.tl .act{width:74px;white-space:nowrap}
 .tl .act span{font-size:9px;border:1px solid var(--line);padding:0 5px;color:var(--ink-2)}
 .tl .act span.task{color:var(--alert);border-color:var(--alert)}
 .tl .act span.ok{color:var(--accent);border-color:var(--accent)}
 .tl .ttl{color:var(--ink)}
-.tl .pj{font-size:10px;color:var(--ink-2);white-space:nowrap;text-align:right}
+.tl .ttl .pg{font-size:9px;color:var(--ink-2);margin-left:4px}
+.tl .pj{width:20%;font-size:10px;color:var(--ink-2);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.tl .nt{width:20%;font-size:10px;color:var(--ink-2);overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
 .tl-empty{padding:16px;font-size:11px;color:var(--ink-2)}
 @media(max-width:720px){
   .ent-modes button{font-size:11px;padding:7px 4px}
   .ent-modes button em{display:none}
-  .tl .pj{display:none}
+  .tl .pj,.tl .nt{display:none}
   .brief p.lead{font-size:15px}
 }

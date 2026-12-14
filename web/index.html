@@ -71,7 +71,7 @@
     </div>
     <div class="row">
       <label><span>时间窗</span><select id="days"><option value="3">3 天</option><option value="5">5 天</option><option value="7" selected>1 周</option><option value="30">1 月</option></select></label>
-      <label><span>模板</span><select id="tpl"></select></label>
+      <label><span>分类 / 模板</span><select id="tpl"></select></label>
       <label><span>领域名（用于区分并行任务）</span><input id="jobLabel" placeholder="例：浙江实习 / 政策跟踪"></label>
       <label class="wide"><span>关键词（写一个回车就成词块；点 × 只删那一个）</span>
         <div class="kw-wrap">
@@ -92,7 +92,7 @@
       <button class="primary" id="btnRun">正式采集</button>
       <span class="note" id="llmNote">模型：检测中…</span>
     </div>
-    <p class="note" style="margin-top:10px">正式采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页；没圈定信源时会拦下来，不会空跑。关键词框里打两个词停一下，就会调用大模型做借喻补全（用你自己的 Key，不花站主额度；没 Key 时用规则词表补）。「样例演示」只用内置样例页，不联网、不碰你的信源。</p>
+    <p class="note" style="margin-top:10px">关键词一次给 12 个：命中分类就用该分类的词表，没命中就按词面拆词，打任何领域词都不会空；配了模型会再补词义。正式采集按文档每站限速 2–8 秒，在后台跑，可切到其他标签页；没圈定信源时会拦下来，不会空跑。关键词框里打两个词停一下，就会调用大模型做借喻补全（用你自己的 Key，不花站主额度；没 Key 时用分类词典/拆词补）。「样例演示」只用内置样例页，不联网、不碰你的信源。</p>
     <details class="llm-box">
       <summary>模型接入（可选 · Key 只存你自己的浏览器，不会花站主一分钱）</summary>
       <div class="row" style="margin-top:12px">
