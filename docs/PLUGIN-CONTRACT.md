@@ -122,3 +122,12 @@ curl -s -X POST http://127.0.0.1:8771/api/library/ingest \
 ```
 
 跑完去 `/owner`：文档库那一段会显示条数与最近入库，备案台账里会多一条 `ingest`。
+
+## 8. 主站自己的通用解析与反向拉取（v1 兼容扩展）
+
+- 主站提供 `POST /api/library/upload`：`{files:[{name, data(base64)}], level?, tags?, source?}`，
+  解析 txt/md/html/csv/json/srt/vtt/docx/pptx/xlsx（PDF 需可选包）后直接入库；
+  面向「大多数人」，不依赖插件。
+- `GET /api/library/docs?full=1` 返回带 `text` 的文档，供插件按需拉取待本地化内容。
+- 分工：主站做到**解析 + 入库**；语言识别、翻译、术语库、LQA 由插件项目
+  （`Laanlangen/anlangen-lqa`）完成并推回。已本地化文档打 `已本地化` 标签，避免重复处理。

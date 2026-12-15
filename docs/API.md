@@ -90,7 +90,9 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/owner/ledger?limit=&tid=&action=` | 备案台账，倒序；`action`：`use/issue/revoke/deny/export/ingest` |
 | GET | `/api/owner/ledger/export` | 下载备案包（JSON 附件）：令牌（无明文）+ 台账 + `verify` 链校验结果 |
 | POST | `/api/library/ingest` | **文档库插件入口**：`{contract?, plugin{name,version}, docs[]}`；指纹去重、`level` 分层、入库写台账。单批 ≤5000 |
-| GET | `/api/library/docs?limit=&level=&q=` | 文档列表 `{total, docs[]}`（不含正文，避免一次拉爆） |
+| POST | `/api/library/upload` | **主站自己的通用解析入库**：`{files:[{name, data(base64)}], level?, tags?, source?}`；支持 txt/md/html/csv/json/srt/vtt/docx/pptx/xlsx（PDF 需可选包）；返回 `{added,updated,skipped,files,parsed,skipped_files[]}`。单次最多 200 个文件、单文件 ≤8MB |
+| GET | `/api/library/docs?limit=&level=&q=&full=1` | 文档列表 `{total, docs[]}`（不含正文，避免一次拉爆）；`full=1` 时带 `text`，供插件项目（anlangen-lqa）拉取待本地化文档 |
+| | ↳ 分工：主站做到**抓取 + 通用解析 + 入库/检索/台账**；语言识别、翻译、术语库、LQA 在 `Laanlangen/anlangen-lqa` |
 | | ↳ 文档形状与插件分工见 `docs/PLUGIN-CONTRACT.md`；解析/翻译/LQA 在独立插件项目里做 |
 | GET | `/api/admin/overview?token=` | 实测指标 + 身份连续性 + 效率估算 |
 | GET | `/api/admin/export?token=&fmt=json\|md\|csv\|html` | 完整导出（html 为单文件离线报告） |

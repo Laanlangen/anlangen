@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import secrets
@@ -25,7 +26,7 @@ from anlangen.engine import Engine
 from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
-from anlangen import llm, vision, impact, identity
+from anlangen import llm, vision, impact, identity, docparse
 
 # 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
 PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8766))
@@ -484,7 +485,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True, "total": store.doc_count(),
                         "docs": store.doc_list(int((qs.get("limit") or ["50"])[0]),
                                                (qs.get("level") or [""])[0],
-                                               (qs.get("q") or [""])[0])})
+                                               (qs.get("q") or [""])[0],
+                                               with_text=str((qs.get("full") or [""])[0]).lower()
+                                               in ("1", "true", "yes"))})
             return
         if path == "/api/enterprise/overview":
             # 企业版数据台是付费面，一律要令牌；不给游客看半张表
@@ -730,6 +733,53 @@ class Handler(BaseHTTPRequestHandler):
             ok = store.token_revoke(tid, ident["tid"], body.get("reason") or "")
             self._json({"ok": ok, "tid": tid,
                         "error": "" if ok else "没有这张令牌，或已吊销"})
+            return
+        if path == "/api/library/upload":
+            # 主站自己的通用解析入库（面向大多数人）：不用插件也能把文件读进文档库。
+            # 只做「解析 → 归一化 → 入库」；翻译/LQA 在第二个仓库做，不在这里。
+            ident = _auth(self, parse_qs(urlparse(self.path).query))
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            files = body.get("files") or []
+            if not isinstance(files, list) or not files:
+                self._json({"ok": False, "error": "files 必须是非空数组（每项 {name, data}）"}, 400)
+                return
+            if len(files) > 200:
+                self._json({"ok": False, "error": "单次最多 200 个文件"}, 413)
+                return
+            level = body.get("level") if body.get("level") in ("private", "shared") else "private"
+            tags = body.get("tags")
+            tags = ",".join(str(t).strip() for t in tags) if isinstance(tags, list) else str(tags or "")
+            source = str(body.get("source") or "")[:120]
+            docs, skipped = [], []
+            for f in files:
+                if not isinstance(f, dict):
+                    skipped.append({"name": "?", "why": "格式不对"})
+                    continue
+                name = str(f.get("name") or f.get("filename") or "未命名")[:200]
+                raw = f.get("data") or f.get("base64") or ""
+                if isinstance(raw, str) and raw.startswith("data:"):
+                    raw = raw.split(",", 1)[-1]
+                try:
+                    blob = base64.b64decode(raw, validate=False)
+                except Exception:  # noqa: BLE001
+                    skipped.append({"name": name, "why": "base64 解码失败"})
+                    continue
+                doc, why = docparse.parse_bytes(name, blob)
+                if not doc:
+                    skipped.append({"name": name, "why": why})
+                    continue
+                doc["level"] = level
+                if tags:
+                    doc["tags"] = tags
+                if source:
+                    doc["source"] = source
+                docs.append(doc)
+            got = store.doc_ingest(docs, "anlangen-core", __version__) if docs else {
+                "added": 0, "updated": 0, "skipped": 0}
+            self._json({"ok": True, **got, "files": len(files), "parsed": len(docs),
+                        "skipped_files": skipped[:20]})
             return
         if path == "/api/library/ingest":
             # 文档库「最大接口」：给独立插件项目（LQA/翻译/解析）推文档用。

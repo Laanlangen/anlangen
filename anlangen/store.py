@@ -2470,9 +2470,13 @@ class Store:
         with self._lock:
             return self._conn.execute("SELECT COUNT(*) c FROM library_docs").fetchone()["c"]
 
-    def doc_list(self, limit: int = 50, level: str = "", q: str = "") -> List[Dict]:
-        sql = ("SELECT id,title,url,source,lang,level,tags,published_at,plugin,plugin_ver,"
-               "imported_at,words FROM library_docs")
+    def doc_list(self, limit: int = 50, level: str = "", q: str = "",
+                 with_text: bool = False) -> List[Dict]:
+        cols = ("id,title,url,source,lang,level,tags,published_at,plugin,plugin_ver,"
+                "imported_at,words")
+        if with_text:
+            cols += ",text"
+        sql = "SELECT " + cols + " FROM library_docs"
         where, args = [], []
         if level:
             where.append("level=?")
