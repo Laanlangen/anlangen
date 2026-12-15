@@ -522,6 +522,11 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 翻译、LQA 质检都在那个仓库里做，做成插件；本项目只接收归一化后的
 `{title, text, url, lang, level, tags}`。
 
+那个仓库是 **https://github.com/Laanlangen/anlangen-lqa**（外贸本地化文档引擎）。
+它的抓取引擎有两路入口：公开信源网站 + 客户发来的文档；走完
+解析 → 翻译 → LQA 之后推回这里。两个项目看似分裂，实则联动：本项目管「整体」
+（责任链/追踪/备案台账/通用情报），它管「细节」（文档本地化质量）。
+
 这样分的好处是两边都能独立演进：插件换解析器、加语种、接本地翻译模型，都不用动主站；
 主站加字段只做加法，不会把插件弄坏。契约写在 `docs/PLUGIN-CONTRACT.md`，
 包含字段表、去重指纹规则、批量与错误码、密级策略。
