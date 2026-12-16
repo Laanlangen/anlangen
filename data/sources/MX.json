@@ -1,0 +1,38 @@
+{
+  "country": "MX",
+  "country_name_zh": "墨西哥",
+  "languages": [
+    "es"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "SAT",
+      "name_zh": "墨西哥税务总局（海关）",
+      "url": "https://www.sat.gob.mx/",
+      "category": "customs",
+      "lang": "es",
+      "trust": "official",
+      "focus": "海关、进口税与外贸合规"
+    },
+    {
+      "name": "Secretaría de Economía",
+      "name_zh": "墨西哥经济部",
+      "url": "https://www.gob.mx/se/",
+      "category": "trade_policy",
+      "lang": "es",
+      "trust": "official",
+      "focus": "贸易政策、关税与产业规则"
+    },
+    {
+      "name": "DOF",
+      "name_zh": "墨西哥联邦官方公报",
+      "url": "https://www.dof.gob.mx/",
+      "category": "gazette",
+      "lang": "es",
+      "trust": "official",
+      "focus": "联邦法规与官方公告"
+    }
+  ]
+}

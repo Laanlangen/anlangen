@@ -1,0 +1,38 @@
+{
+  "country": "FR",
+  "country_name_zh": "法国",
+  "languages": [
+    "fr"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Douane",
+      "name_zh": "法国海关",
+      "url": "https://www.douane.gouv.fr/",
+      "category": "customs",
+      "lang": "fr",
+      "trust": "official",
+      "focus": "法国海关通关、税则与贸易管制"
+    },
+    {
+      "name": "Ministère de l'Économie",
+      "name_zh": "法国经济部",
+      "url": "https://www.economie.gouv.fr/",
+      "category": "trade_policy",
+      "lang": "fr",
+      "trust": "official",
+      "focus": "经济、财政与外贸政策"
+    },
+    {
+      "name": "Légifrance",
+      "name_zh": "法国法律公报",
+      "url": "https://www.legifrance.gouv.fr/",
+      "category": "gazette",
+      "lang": "fr",
+      "trust": "official",
+      "focus": "法律法规与官方公报"
+    }
+  ]
+}

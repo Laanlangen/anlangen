@@ -1,0 +1,38 @@
+{
+  "country": "KR",
+  "country_name_zh": "韩国",
+  "languages": [
+    "ko"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Korea Customs Service",
+      "name_zh": "韩国关税厅",
+      "url": "https://www.customs.go.kr/",
+      "category": "customs",
+      "lang": "ko",
+      "trust": "official",
+      "focus": "韩国通关、关税与贸易统计"
+    },
+    {
+      "name": "MOTIE",
+      "name_zh": "韩国产业通商资源部",
+      "url": "https://www.motie.go.kr/",
+      "category": "trade_policy",
+      "lang": "ko",
+      "trust": "official",
+      "focus": "贸易政策、出口支持与产业公告"
+    },
+    {
+      "name": "KOTRA",
+      "name_zh": "韩国大韩贸易投资振兴公社",
+      "url": "https://www.kotra.or.kr/",
+      "category": "trade_policy",
+      "lang": "ko",
+      "trust": "official",
+      "focus": "海外市场与商机信息"
+    }
+  ]
+}

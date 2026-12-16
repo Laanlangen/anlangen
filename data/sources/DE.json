@@ -1,0 +1,38 @@
+{
+  "country": "DE",
+  "country_name_zh": "德国",
+  "languages": [
+    "de"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Zoll (German Customs)",
+      "name_zh": "德国海关",
+      "url": "https://www.zoll.de/",
+      "category": "customs",
+      "lang": "de",
+      "trust": "official",
+      "focus": "德国海关法规、通关与关税信息"
+    },
+    {
+      "name": "BMWK",
+      "name_zh": "德国联邦经济与气候保护部",
+      "url": "https://www.bmwk.de/",
+      "category": "trade_policy",
+      "lang": "de",
+      "trust": "official",
+      "focus": "对外经济、贸易政策与产业公告"
+    },
+    {
+      "name": "Bundesanzeiger",
+      "name_zh": "德国联邦公报",
+      "url": "https://www.bundesanzeiger.de/",
+      "category": "gazette",
+      "lang": "de",
+      "trust": "official",
+      "focus": "联邦法规与官方公告"
+    }
+  ]
+}

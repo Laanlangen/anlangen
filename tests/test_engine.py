@@ -76,7 +76,11 @@ class TestEngine(TempStoreMixin, unittest.TestCase):
                     "https://example-bid.cn/tender"]:
             info = e.add_source(Source(url=url))
             self.assertEqual(info["orientation"], "offline")
-        r = e.run(days=30, template=Template.internship())
+        # 实习模板不该把关键词/字段都无命中的政策页推送出来
+        r0 = e.run(days=30, template=Template.internship())
+        self.assertEqual(len(r0["intel"]), 2)
+        # 用覆盖三类页面的综合模板验证三源完整链路
+        r = e.run(days=30, template=Template("综合", ["发布时间"], ["实习", "意见", "招标"]))
         self.assertEqual(len(r["intel"]), 3)
         self.assertIn("report", r)
         self.assertTrue(any("金融分析师实习生" in x["title"] for x in r["intel"]))

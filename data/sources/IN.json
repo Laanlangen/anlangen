@@ -1,0 +1,38 @@
+{
+  "country": "IN",
+  "country_name_zh": "印度",
+  "languages": [
+    "en"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "CBIC",
+      "name_zh": "印度中央间接税与海关委员会",
+      "url": "https://www.cbic.gov.in/",
+      "category": "customs",
+      "lang": "en",
+      "trust": "official",
+      "focus": "海关税则、通关与关税通知"
+    },
+    {
+      "name": "DGFT",
+      "name_zh": "印度对外贸易总局",
+      "url": "https://www.dgft.gov.in/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "进出口政策、许可与配额"
+    },
+    {
+      "name": "Ministry of Commerce and Industry",
+      "name_zh": "印度商工部",
+      "url": "https://www.commerce.gov.in/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "贸易政策、协定与商务部公告"
+    }
+  ]
+}

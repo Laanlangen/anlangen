@@ -1,0 +1,29 @@
+{
+  "country": "IT",
+  "country_name_zh": "意大利",
+  "languages": [
+    "it"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Agenzia delle Dogane e dei Monopoli",
+      "name_zh": "意大利海关与专卖局",
+      "url": "https://www.adm.gov.it/",
+      "category": "customs",
+      "lang": "it",
+      "trust": "official",
+      "focus": "海关通关、税则与贸易监管"
+    },
+    {
+      "name": "MIMIT",
+      "name_zh": "意大利企业与制造部",
+      "url": "https://www.mimit.gov.it/",
+      "category": "trade_policy",
+      "lang": "it",
+      "trust": "official",
+      "focus": "产业、贸易与出口政策"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "country": "CA",
+  "country_name_zh": "加拿大",
+  "languages": [
+    "en",
+    "fr"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Canada Border Services Agency",
+      "name_zh": "加拿大边境服务局",
+      "url": "https://www.cbsa-asfc.gc.ca/",
+      "category": "customs",
+      "lang": "en",
+      "trust": "official",
+      "focus": "海关通关、关税与原产地规则"
+    },
+    {
+      "name": "Global Affairs Canada",
+      "name_zh": "加拿大全球事务部",
+      "url": "https://www.international.gc.ca/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "对外贸易政策、协定与出口支持"
+    },
+    {
+      "name": "Canadian International Trade Tribunal",
+      "name_zh": "加拿大国际贸易法庭",
+      "url": "https://www.citt-tcce.gc.ca/",
+      "category": "regulator",
+      "lang": "en",
+      "trust": "official",
+      "focus": "贸易救济、反倾销与进口调查"
+    }
+  ]
+}

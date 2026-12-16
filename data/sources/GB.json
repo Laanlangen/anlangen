@@ -1,0 +1,38 @@
+{
+  "country": "GB",
+  "country_name_zh": "英国",
+  "languages": [
+    "en"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "HM Revenue & Customs",
+      "name_zh": "英国税务海关总署",
+      "url": "https://www.gov.uk/government/organisations/hm-revenue-customs",
+      "category": "customs",
+      "lang": "en",
+      "trust": "official",
+      "focus": "英国海关、进出口税则与通关指引"
+    },
+    {
+      "name": "Department for Business and Trade",
+      "name_zh": "英国商业贸易部",
+      "url": "https://www.gov.uk/government/organisations/department-for-business-and-trade",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "贸易政策、出口支持与市场准入"
+    },
+    {
+      "name": "UK Trade Tariff",
+      "name_zh": "英国贸易关税服务",
+      "url": "https://www.trade-tariff.service.gov.uk/",
+      "category": "customs",
+      "lang": "en",
+      "trust": "official",
+      "focus": "商品编码、关税税率与原产地规则查询"
+    }
+  ]
+}

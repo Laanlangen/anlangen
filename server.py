@@ -26,7 +26,7 @@ from anlangen.engine import Engine
 from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
-from anlangen import llm, vision, impact, identity, docparse
+from anlangen import llm, vision, impact, identity, docparse, source_packs
 from anlangen.brain import store as brain, learn as brain_learn, model as brain_model, blue as brain_blue
 
 # 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
@@ -809,6 +809,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/sites":
             self._json(_load_site_library())
             return
+        if path == "/api/sources/packs":
+            self._json({"ok": True, "packs": source_packs.list_packs()})
+            return
+        if path == "/api/sources/pack":
+            c = (qs.get("country") or [""])[0]
+            pack = source_packs.load(c)
+            if not pack:
+                self._json({"ok": False, "error": "没有该国家/地区的信源包"}, 404)
+                return
+            self._json({"ok": True, "pack": pack})
+            return
         if path == "/api/run/status":
             o = _owner(self)
             all_jobs = _admin_ok(self, qs)
@@ -1455,6 +1466,61 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "latency_ms": ms,
                             "error": "调用失败：Key 无效 / 额度用完 / 网络不通 / 模型名不对",
                             "model": llm._cfg_with(byok if byok["key"] else None)["model"]})
+            return
+        if path == "/api/expand/i18n":
+            # 外贸多国多语种扩词：输出 {kw, lang, country}，并附对应国家官方信源包
+            intent = (body.get("intent") or "").strip()
+            tname = (body.get("template") or "").strip()
+            if not intent:
+                self._json({"ok": False, "error": "intent 必填"}, 400)
+                return
+            raw_mkts = body.get("markets") or body.get("countries") or []
+            if isinstance(raw_mkts, str):
+                raw_mkts = [x for x in raw_mkts.replace("，", ",").split(",") if x.strip()]
+            markets = [str(x).strip() for x in raw_mkts if str(x).strip()][:8]
+            branch = _branch_of(body.get("template_id") or "", tname)
+            byok = {"key": (self.headers.get("X-LLM-Key") or "").strip(),
+                    "provider": (self.headers.get("X-LLM-Provider") or "").strip(),
+                    "model": (self.headers.get("X-LLM-Model") or "").strip()}
+            use_byok = bool(byok["key"])
+            if not use_byok and not llm.available():
+                self._json({"ok": False, "keywords": [], "source": "none", "need_llm": True,
+                            "error": "多语种扩词必须由模型完成，当前没有可用的模型 Key",
+                            "hint": "配置企业共享 Key，或在页面填个人 Key（只存本机浏览器）"})
+                return
+            if not use_byok:
+                allow, why = _llm_gate(self.client_address[0])
+                if not allow:
+                    self._json({"ok": False, "keywords": [], "source": "none",
+                                "need_llm": True, "error": why})
+                    return
+            items = llm.expand_keywords_i18n(
+                intent, tname, countries=markets,
+                override=byok if use_byok else None, branch=branch)
+            if items:
+                if not use_byok:
+                    _llm_spend(self.client_address[0])
+                hit = []
+                pack_codes = {p["country"] for p in source_packs.list_packs()}
+                for x in items:
+                    if x["country"] in pack_codes and x["country"] not in hit:
+                        hit.append(x["country"])
+                for c in source_packs.resolve_countries(markets):
+                    if c not in hit:
+                        hit.append(c)
+                cfg = llm._cfg_with(byok if use_byok else None)
+                self._json({"ok": True, "keywords": items, "source": "llm",
+                            "model": cfg["model"], "byok": use_byok,
+                            "markets": hit, "sources": source_packs.sources_for(hit),
+                            "branch": " › ".join(branch["path"]) if branch else ""})
+            else:
+                from anlangen.pro import KeywordBorrow
+                kb = KeywordBorrow()
+                fb = [{"kw": w, "lang": "zh", "country": "GLOBAL"} for w in kb.expand(intent)]
+                self._json({"ok": False, "keywords": fb, "source": kb.source,
+                            "degraded": "crash", "need_llm": True,
+                            "error": "模型调用失败（额度/网络/模型名/返回格式），已临时用规则词兜底",
+                            "note": "这批词来自分类词条，不是模型扩词"})
             return
         if path == "/api/expand":
             # 反客为主：把一句自然语言需求扩成「在圈定信源里该找什么」的词表

@@ -1,0 +1,39 @@
+{
+  "country": "AE",
+  "country_name_zh": "阿联酋",
+  "languages": [
+    "ar",
+    "en"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Ministry of Finance",
+      "name_zh": "阿联酋财政部",
+      "url": "https://www.mof.gov.ae/",
+      "category": "trade_policy",
+      "lang": "ar",
+      "trust": "official",
+      "focus": "财政、海关与国际贸易政策"
+    },
+    {
+      "name": "Dubai Customs",
+      "name_zh": "迪拜海关",
+      "url": "https://www.dubaicustoms.gov.ae/",
+      "category": "customs",
+      "lang": "ar",
+      "trust": "official",
+      "focus": "迪拜通关、税则与贸易便利化"
+    },
+    {
+      "name": "Federal Tax Authority",
+      "name_zh": "阿联酋联邦税务局",
+      "url": "https://tax.gov.ae/",
+      "category": "regulator",
+      "lang": "ar",
+      "trust": "official",
+      "focus": "增值税、消费税与税务合规"
+    }
+  ]
+}

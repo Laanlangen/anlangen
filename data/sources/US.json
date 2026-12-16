@@ -1,0 +1,47 @@
+{
+  "country": "US",
+  "country_name_zh": "美国",
+  "languages": [
+    "en"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "U.S. Customs and Border Protection",
+      "name_zh": "美国海关与边境保护局",
+      "url": "https://www.cbp.gov/",
+      "category": "customs",
+      "lang": "en",
+      "trust": "official",
+      "focus": "海关通关、进出口监管、贸易执法公告"
+    },
+    {
+      "name": "International Trade Administration",
+      "name_zh": "美国国际贸易管理局",
+      "url": "https://www.trade.gov/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "出口促进、贸易政策、行业市场报告"
+    },
+    {
+      "name": "Federal Register",
+      "name_zh": "美国联邦公报",
+      "url": "https://www.federalregister.gov/",
+      "category": "gazette",
+      "lang": "en",
+      "trust": "official",
+      "focus": "联邦规章、关税与贸易措施正式公告"
+    },
+    {
+      "name": "U.S. International Trade Commission",
+      "name_zh": "美国国际贸易委员会",
+      "url": "https://www.usitc.gov/",
+      "category": "regulator",
+      "lang": "en",
+      "trust": "official",
+      "focus": "反倾销/反补贴、337 调查与贸易数据"
+    }
+  ]
+}

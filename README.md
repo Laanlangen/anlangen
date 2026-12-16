@@ -197,6 +197,13 @@ python -m unittest discover -s tests -v
 界面来源行写「未接大模型：词面兜底，不是借喻」，同时把「填 Key」的入口展开到你眼前，
 填完自动重跑刚才那一句。两种降级原因（未配置 / 配了但调用失败）分开标注。
 
+### 多国多语种扩词与国家信源包（外贸抓新）
+
+`POST /api/expand/i18n`（或 `python tools/expand_i18n.py "需求" --markets SA,AE --with-sources`）把一句话扩成最多 30 个 `{kw, lang, country}`：
+- 每个目标市场给当地官方语言（阿拉伯语/葡语/西语/日语/越南语…）的实际检索说法 + 英文国际贸易词；未指定市场时模型推断 3 个最相关市场 + `GLOBAL`。
+- `data/sources/<ISO国家码>.json`：20 个市场（US/GB/DE/FR/ES/NL/IT/AE/SA/BR/MX/CA/AU/JP/KR/IN/VN/TR/SG/EU）共 62 个官方信源种子（海关/贸易部/公报/统计/监管），字段 `name/name_zh/url/category/lang/trust/focus`；接口 `GET /api/sources/packs`、`GET /api/sources/pack?country=SA`（支持中文名），`sources_for()` 按国家合并去重并附 `country_name_zh`。这些是候选官方源，导入前仍走引擎 probe 与 robots 合规检查。
+- 模型返回的 `country` 若命中信源包，`/api/expand/i18n` 会一并返回对应 `sources`；无 Key 直接拒绝（`need_llm:true`），不输出假词；模型失败时才用 `KeywordBorrow` 兜底并标 `degraded:"crash"`。
+
 ### 分类树与大模型：一张是地图，一个是向导（分工不可变）
 
 词条库（`data/categories.json`，出厂 569 条）很强很全，但它**只是一个模板**。

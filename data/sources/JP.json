@@ -1,0 +1,47 @@
+{
+  "country": "JP",
+  "country_name_zh": "日本",
+  "languages": [
+    "ja"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Japan Customs",
+      "name_zh": "日本海关",
+      "url": "https://www.customs.go.jp/",
+      "category": "customs",
+      "lang": "ja",
+      "trust": "official",
+      "focus": "关税税则、通关手续与贸易统计"
+    },
+    {
+      "name": "METI",
+      "name_zh": "日本经济产业省",
+      "url": "https://www.meti.go.jp/",
+      "category": "trade_policy",
+      "lang": "ja",
+      "trust": "official",
+      "focus": "贸易政策、出口管制与产业规则"
+    },
+    {
+      "name": "JETRO",
+      "name_zh": "日本贸易振兴机构",
+      "url": "https://www.jetro.go.jp/",
+      "category": "trade_policy",
+      "lang": "ja",
+      "trust": "official",
+      "focus": "海外市场调研与贸易投资信息"
+    },
+    {
+      "name": "e-Gov",
+      "name_zh": "日本电子政务法令检索",
+      "url": "https://www.e-gov.go.jp/",
+      "category": "gazette",
+      "lang": "ja",
+      "trust": "official",
+      "focus": "法律法规与官方公告"
+    }
+  ]
+}

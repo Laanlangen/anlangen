@@ -1,0 +1,38 @@
+{
+  "country": "VN",
+  "country_name_zh": "越南",
+  "languages": [
+    "vi"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Vietnam Customs",
+      "name_zh": "越南海关总局",
+      "url": "https://www.customs.gov.vn/",
+      "category": "customs",
+      "lang": "vi",
+      "trust": "official",
+      "focus": "越南海关手续、税则与贸易统计"
+    },
+    {
+      "name": "MOIT",
+      "name_zh": "越南工贸部",
+      "url": "https://moit.gov.vn/",
+      "category": "trade_policy",
+      "lang": "vi",
+      "trust": "official",
+      "focus": "贸易政策、进出口管理与市场信息"
+    },
+    {
+      "name": "Chinh phu",
+      "name_zh": "越南政府门户",
+      "url": "https://chinhphu.vn/",
+      "category": "gazette",
+      "lang": "vi",
+      "trust": "official",
+      "focus": "政府法规与官方公告"
+    }
+  ]
+}

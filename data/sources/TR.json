@@ -1,0 +1,38 @@
+{
+  "country": "TR",
+  "country_name_zh": "土耳其",
+  "languages": [
+    "tr"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Ministry of Trade",
+      "name_zh": "土耳其贸易部",
+      "url": "https://www.ticaret.gov.tr/",
+      "category": "trade_policy",
+      "lang": "tr",
+      "trust": "official",
+      "focus": "进出口政策、关税与贸易救济"
+    },
+    {
+      "name": "Resmî Gazete",
+      "name_zh": "土耳其官方公报",
+      "url": "https://www.resmigazete.gov.tr/",
+      "category": "gazette",
+      "lang": "tr",
+      "trust": "official",
+      "focus": "法律法规与总统令公告"
+    },
+    {
+      "name": "TÜİK",
+      "name_zh": "土耳其统计局",
+      "url": "https://www.tuik.gov.tr/",
+      "category": "statistics",
+      "lang": "tr",
+      "trust": "official",
+      "focus": "外贸与宏观经济统计数据"
+    }
+  ]
+}

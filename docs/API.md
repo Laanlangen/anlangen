@@ -50,6 +50,9 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | | ↳ 返回 `templates[{name,fields,keywords,description}]`、`custom`、`categories`（本次来自目录的条数） |
 | GET | `/api/llm/status` | 当前模型接入状态（provider / model / available） |
 | POST | `/api/expand` | 一句话需求 → 圈定信源内的检索词表 `{intent, template, template_id?}`；返回 `{keywords, source, branch?, need_llm?, category?, note?, hint?}` |
+| POST | `/api/expand/i18n` | 多国多语种扩词 `{intent, template?, markets?:["SA","AE"]}` → `{ok, keywords:[{kw,lang,country}], markets, sources:[官方信源包站点], model, source}`；无 Key 返回 `need_llm:true` |
+| GET | `/api/sources/packs` | 列出各国官方信源包摘要（20 个市场/62 源） |
+| GET | `/api/sources/pack?country=SA` | 取单个国家信源包（支持 `US`/`美国`/`USA` 等写法） |
 | | ↳ **顺序固定，不可调换**：先打模型（`llm`）→ 模型不可用/失败才落分类词典（`dict`）→ 再不行拆词（`split`）。词典不参与「优先」 |
 | | ↳ `need_llm: true`：这次不是借喻，只是词面兜底。前端据此展开「填 Key」并把兑现的入口摆出来 |
 | | ↳ `template_id`（分类路径）只作为**赛道坐标**塞进模型提示：告诉模型别跑到别的行业扩词，并给出该枝旧词条作参考；**绝不把这些词条当结果返回** |

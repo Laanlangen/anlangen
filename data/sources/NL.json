@@ -1,0 +1,38 @@
+{
+  "country": "NL",
+  "country_name_zh": "荷兰",
+  "languages": [
+    "nl"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Belastingdienst (Douane)",
+      "name_zh": "荷兰税务与海关署",
+      "url": "https://www.belastingdienst.nl/",
+      "category": "customs",
+      "lang": "nl",
+      "trust": "official",
+      "focus": "荷兰海关与进出口税务"
+    },
+    {
+      "name": "RVO",
+      "name_zh": "荷兰企业署",
+      "url": "https://www.rvo.nl/",
+      "category": "trade_policy",
+      "lang": "nl",
+      "trust": "official",
+      "focus": "国际贸易、出口补贴与法规指引"
+    },
+    {
+      "name": "KVK",
+      "name_zh": "荷兰商会",
+      "url": "https://www.kvk.nl/",
+      "category": "regulator",
+      "lang": "nl",
+      "trust": "official",
+      "focus": "企业登记与商务合规信息"
+    }
+  ]
+}

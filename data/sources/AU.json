@@ -1,0 +1,38 @@
+{
+  "country": "AU",
+  "country_name_zh": "澳大利亚",
+  "languages": [
+    "en"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Australian Border Force",
+      "name_zh": "澳大利亚边防局",
+      "url": "https://www.abf.gov.au/",
+      "category": "customs",
+      "lang": "en",
+      "trust": "official",
+      "focus": "海关、进口管制与贸易合规"
+    },
+    {
+      "name": "DFAT",
+      "name_zh": "澳大利亚外交贸易部",
+      "url": "https://www.dfat.gov.au/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "贸易协定、市场准入与外交政策"
+    },
+    {
+      "name": "Austrade",
+      "name_zh": "澳大利亚贸易投资委员会",
+      "url": "https://www.austrade.gov.au/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "出口促进与海外市场信息"
+    }
+  ]
+}

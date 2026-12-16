@@ -1,0 +1,38 @@
+{
+  "country": "SG",
+  "country_name_zh": "新加坡",
+  "languages": [
+    "en"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Singapore Customs",
+      "name_zh": "新加坡海关",
+      "url": "https://www.customs.gov.sg/",
+      "category": "customs",
+      "lang": "en",
+      "trust": "official",
+      "focus": "通关、关税、贸易许可与合规"
+    },
+    {
+      "name": "Enterprise Singapore",
+      "name_zh": "新加坡企业发展局",
+      "url": "https://www.enterprisesg.gov.sg/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "企业国际化、贸易标准与市场支持"
+    },
+    {
+      "name": "Ministry of Trade and Industry",
+      "name_zh": "新加坡贸工部",
+      "url": "https://www.mti.gov.sg/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "贸易政策与经济公告"
+    }
+  ]
+}

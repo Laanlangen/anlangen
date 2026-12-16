@@ -1,0 +1,47 @@
+{
+  "country": "BR",
+  "country_name_zh": "巴西",
+  "languages": [
+    "pt"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "Receita Federal",
+      "name_zh": "巴西联邦税务局",
+      "url": "https://www.gov.br/receitafederal/",
+      "category": "customs",
+      "lang": "pt",
+      "trust": "official",
+      "focus": "巴西海关、进出口税与合规"
+    },
+    {
+      "name": "MDIC",
+      "name_zh": "巴西发展、工业、贸易与服务部",
+      "url": "https://www.gov.br/mdic/",
+      "category": "trade_policy",
+      "lang": "pt",
+      "trust": "official",
+      "focus": "贸易政策、产业与外贸统计"
+    },
+    {
+      "name": "Comex Stat",
+      "name_zh": "巴西外贸统计系统",
+      "url": "https://comexstat.mdic.gov.br/",
+      "category": "statistics",
+      "lang": "pt",
+      "trust": "official",
+      "focus": "进出口明细与贸易统计"
+    },
+    {
+      "name": "Diário Oficial da União",
+      "name_zh": "巴西联邦官方公报",
+      "url": "https://www.in.gov.br/",
+      "category": "gazette",
+      "lang": "pt",
+      "trust": "official",
+      "focus": "联邦法律法规与公告"
+    }
+  ]
+}

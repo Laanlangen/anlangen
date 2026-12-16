@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -71,7 +72,31 @@ SYSTEM_PROMPT = (
 )
 
 _cache: Dict[str, List[str]] = {}
+_CACHE_MULTI: Dict[str, List[Dict[str, str]]] = {}
 _CACHE_MAX = 64
+
+SYSTEM_PROMPT_MULTI = (
+    "你是外贸多国多语种检索词扩展器。用户不是全网搜索，而是在他圈定的一批网站"
+    "（含各国官方源）里找最近几天的商机、政策、法规、单证要求。\n"
+    "任务：把一句自然语言需求扩成 20-30 个本地化检索词，只输出 JSON 数组，"
+    "每个元素形如 {\"kw\": \"检索词\", \"lang\": \"语言\", \"country\": \"国家\"}。\n"
+    "规则：\n"
+    "  1) lang 用 ISO 639-1 小写（如 en/de/es/pt/ar/ja/ko/tr/vi），country 用 ISO 3166-1 "
+    "两位大写（如 US/DE/BR/AE/SA/JP/VN）；通用英文贸易词 country 写 GLOBAL，欧盟层面写 EU。\n"
+    "  2) 目标市场由用户需求或「目标市场」决定；未指定时选 3 个最相关市场 + GLOBAL 通用词。\n"
+    "  3) 每个市场给 1-2 个当地官方语言的实际检索说法（海关/采购/招标/认证/法规里的本地叫法），"
+    "再加 1 个英文国际贸易词（country 仍写该市场）。\n"
+    "  4) 词长 1-8 个词或 2-12 个汉字，不要泛词（如信息、内容、网站），不要句子。\n"
+    "  5) 只输出 JSON 数组，不要解释、不要编号、不要 markdown 代码块。"
+)
+
+
+def _apply_thinking(payload: dict, c: Dict[str, str]) -> None:
+    """DeepSeek V4.1 Flash 默认先产 reasoning_content，且思考 token 计入 max_tokens；
+    脱敏摘要/扩词不需要长思考，关掉可省 token/耗时并避免思考占满预算后正文为空。
+    需要深度思考时设 ANLANGEN_LLM_THINKING=1。"""
+    if c.get("provider") == "deepseek" and not _env_var("ANLANGEN_LLM_THINKING"):
+        payload["thinking"] = {"type": "disabled"}
 
 
 def _warn(msg: str) -> None:
@@ -264,9 +289,10 @@ def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
             {"role": "user", "content": user_msg},
         ],
         "temperature": 0.3,
-        "max_tokens": 400,
+        "max_tokens": 500,
         "stream": False,
     }
+    _apply_thinking(payload, c)
     headers = {"Content-Type": "application/json", "Authorization": "Bearer " + c["key"]}
     try:
         resp = _post(c["base"] + "/chat/completions", payload, headers, timeout)
@@ -284,6 +310,112 @@ def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
         return None
     except Exception as e:                        # 代码错误：必须留痕，不许伪装成超时
         _warn("内部异常（非网络）：%r" % (e,))
+        return None
+
+
+_COUNTRY_FIX = {"UK": "GB", "USA": "US", "UAE": "AE", "KSA": "SA"}
+
+
+def _parse_keywords_i18n(text: str) -> List[Dict[str, str]]:
+    """解析 {kw, lang, country} 数组；宽容代码围栏/对象包裹，但字段不合规直接丢弃。"""
+    t = (text or "").strip()
+    if "```" in t:
+        t = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", t.strip())
+    if not t.startswith("["):
+        i, j = t.find("["), t.rfind("]")
+        if i >= 0 and j > i:
+            t = t[i:j + 1]
+    try:
+        obj = json.loads(t)
+    except (ValueError, json.JSONDecodeError):
+        return []
+    if isinstance(obj, dict):
+        obj = obj.get("keywords") or obj.get("items") or []
+    if not isinstance(obj, list):
+        return []
+    out: List[Dict[str, str]] = []
+    seen = set()
+    for x in obj:
+        if not isinstance(x, dict):
+            continue
+        kw = str(x.get("kw") or x.get("keyword") or "").strip()
+        if not (1 < len(kw) <= 80):
+            continue
+        lang = str(x.get("lang") or x.get("language") or "").strip().lower().replace("_", "-")
+        if not re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,4})?", lang or ""):
+            continue
+        country = str(x.get("country") or x.get("market") or "").strip().upper()
+        country = _COUNTRY_FIX.get(country, country)
+        if country != "GLOBAL" and not re.fullmatch(r"[A-Z]{2}", country):
+            continue
+        key = (kw.lower(), lang, country)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"kw": kw, "lang": lang, "country": country})
+        if len(out) >= 40:
+            break
+    return out
+
+
+def expand_keywords_i18n(intent: str, template_name: str = "",
+                         countries: Optional[List[str]] = None,
+                         timeout: float = 30.0,
+                         override: Optional[Dict[str, str]] = None,
+                         branch: Optional[Dict[str, object]] = None,
+                         ) -> Optional[List[Dict[str, str]]]:
+    """多国多语种扩词：返回 [{kw, lang, country}]；无 key/失败返回 None（调用方降级）。"""
+    intent = (intent or "").strip()
+    if not intent:
+        return None
+    c = _cfg_with(override)
+    if not c["key"]:
+        return None
+    mkts = [str(x).strip() for x in (countries or []) if str(x).strip()]
+    bpath = " › ".join(str(x) for x in (branch or {}).get("path") or [])
+    ck = "|".join([c["provider"], c["model"], template_name, bpath, intent,
+                   ",".join(sorted(mkts))])
+    if ck in _CACHE_MULTI:
+        return [dict(x) for x in _CACHE_MULTI[ck]]
+
+    user_msg = f"需求：{intent}"
+    if template_name:
+        user_msg += f"\n目标模板：{template_name}"
+    if mkts:
+        user_msg += "\n目标市场：" + "、".join(mkts)
+    else:
+        user_msg += "\n目标市场：未指定（请按需求推断 3 个最相关市场 + GLOBAL）"
+    if bpath:
+        seeds = [str(t) for t in ((branch or {}).get("terms") or [])][:6]
+        user_msg += f"\n用户已选分类：{bpath}（只是赛道坐标，不是答案）"
+        if seeds:
+            user_msg += "\n该分类旧词表（可参考，不要复述）：" + "、".join(seeds)
+    payload = {
+        "model": c["model"],
+        "messages": [{"role": "system", "content": SYSTEM_PROMPT_MULTI},
+                     {"role": "user", "content": user_msg}],
+        "temperature": 0.3,
+        "max_tokens": 1000,
+        "stream": False,
+    }
+    _apply_thinking(payload, c)
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + c["key"]}
+    try:
+        resp = _post(c["base"] + "/chat/completions", payload, headers, timeout)
+        msg = (resp.get("choices") or [{}])[0].get("message", {}) or {}
+        items = _parse_keywords_i18n(msg.get("content") or "")
+        if not items:
+            return None
+        if len(_CACHE_MULTI) >= _CACHE_MAX:
+            _CACHE_MULTI.pop(next(iter(_CACHE_MULTI)))
+        _CACHE_MULTI[ck] = items
+        return [dict(x) for x in items]
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError,
+            ValueError, json.JSONDecodeError) as e:
+        _warn("多语种扩词失败，降级：%r" % (e,))
+        return None
+    except Exception as e:
+        _warn("多语种扩词内部异常（非网络）：%r" % (e,))
         return None
 
 
@@ -307,11 +439,7 @@ def chat_ex(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: in
         "max_tokens": max_tokens,
         "stream": False,
     }
-    # DeepSeek V4.1 Flash 默认先产 reasoning_content，且思考 token 计入 max_tokens；
-    # 脱敏摘要这类任务不需要长思考，关掉可省 token/耗时并避免思考占满预算后正文为空。
-    # 需要深度思考时设 ANLANGEN_LLM_THINKING=1。
-    if c["provider"] == "deepseek" and not _env_var("ANLANGEN_LLM_THINKING"):
-        payload["thinking"] = {"type": "disabled"}
+    _apply_thinking(payload, c)
     headers = {"Content-Type": "application/json", "Authorization": "Bearer " + c["key"]}
     t0 = time.time()
     try:

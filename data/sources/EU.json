@@ -1,0 +1,47 @@
+{
+  "country": "EU",
+  "country_name_zh": "欧盟",
+  "languages": [
+    "en"
+  ],
+  "updated_at": "2026-12-17",
+  "note": "候选官方信源包（种子版）：导入前由引擎 probe/合规检查校验可达与 robots.txt；具体栏目路径如有调整以官方站内为准。",
+  "sources": [
+    {
+      "name": "DG Taxation and Customs Union",
+      "name_zh": "欧盟委员会税务与海关同盟总司",
+      "url": "https://taxation-customs.ec.europa.eu/",
+      "category": "customs",
+      "lang": "en",
+      "trust": "official",
+      "focus": "欧盟海关法典、关税与贸易便利化"
+    },
+    {
+      "name": "DG Trade",
+      "name_zh": "欧盟委员会贸易总司",
+      "url": "https://policy.trade.ec.europa.eu/",
+      "category": "trade_policy",
+      "lang": "en",
+      "trust": "official",
+      "focus": "欧盟贸易政策、协定与贸易救济"
+    },
+    {
+      "name": "EUR-Lex",
+      "name_zh": "欧盟法律数据库",
+      "url": "https://eur-lex.europa.eu/",
+      "category": "gazette",
+      "lang": "en",
+      "trust": "official",
+      "focus": "欧盟法规、指令与官方公报"
+    },
+    {
+      "name": "Eurostat",
+      "name_zh": "欧盟统计局",
+      "url": "https://ec.europa.eu/eurostat/",
+      "category": "statistics",
+      "lang": "en",
+      "trust": "official",
+      "focus": "欧盟贸易与宏观经济统计"
+    }
+  ]
+}
