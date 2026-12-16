@@ -124,7 +124,7 @@ def main() -> int:
     os.environ.pop("ANLANGEN_AIRGAP", None)
     store.reset(args.org)
 
-    real_key = bool(os.environ.get("ANLANGEN_LLM_KEY"))
+    real_key = llm.available()   # 读环境变量或 Windows 用户级设置（不落盘）
     mock_srv = None
     if not real_key:
         mock_srv, base = _start_mock()
@@ -132,8 +132,9 @@ def main() -> int:
         os.environ["ANLANGEN_LLM_BASE"] = base
         os.environ.setdefault("ANLANGEN_LLM_PROVIDER", "deepseek")
         os.environ.setdefault("ANLANGEN_LLM_MODEL", "deepseek-flash")
-    provider = os.environ.get("ANLANGEN_LLM_PROVIDER") or "deepseek"
-    model_name = os.environ.get("ANLANGEN_LLM_MODEL") or "deepseek-flash"
+    _c = llm._cfg()
+    provider = _c["provider"]
+    model_name = _c["model"]
 
     p("# 企业大脑 · 一至四期 + 蓝区 综合实跑记录")
     p()
@@ -299,10 +300,14 @@ def main() -> int:
     os.environ.pop("ANLANGEN_AIRGAP", None)
     p("- `ANLANGEN_AIRGAP=1` 即使授权也硬拦截：`%s`" % r_air.get("blocked"))
 
-    saved_key = os.environ.pop("ANLANGEN_LLM_KEY")
+    saved_key = os.environ.get("ANLANGEN_LLM_KEY")
+    os.environ["ANLANGEN_LLM_KEY"] = ""   # 显式置空 = 此刻模拟未配 Key（不回落注册表）
     pv3 = blue.preview(args.org, lc_text, purpose="无 Key 演示")
     r_nokey = blue.send(args.org, pv3["session_id"], consent=True, purpose="无 Key 演示")
-    os.environ["ANLANGEN_LLM_KEY"] = saved_key
+    if saved_key is None:
+        os.environ.pop("ANLANGEN_LLM_KEY", None)
+    else:
+        os.environ["ANLANGEN_LLM_KEY"] = saved_key
     p("- 摘掉 Key 后授权也拒绝外发、不记假台账：`%s`（%s）" % (
         r_nokey.get("blocked"), r_nokey.get("error")))
     p("- 以上 3 次被拒尝试之后，外发台账仍为 **%d** 条（拒绝不写假记录）" % blue.egress_report(args.org)["count"])

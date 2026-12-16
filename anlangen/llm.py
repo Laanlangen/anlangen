@@ -137,18 +137,50 @@ def _parse_keywords(text: str) -> List[str]:
     return [p for p in keep if not any(w in p for w in _TALK)][:16]
 
 
+def _env_var(name: str) -> str:
+    """读环境变量；Windows 下若本进程没有，再只读补查用户级/系统级注册表。
+
+    原因：WorkBuddy 等服务进程早于用户设置环境变量启动，不会动态继承；
+    用户按提示设置用户级 `ANLANGEN_LLM_KEY` 后无需重启服务即可生效。
+    只读，不写任何文件，也不出现在日志/接口回包里。
+    """
+    # 显式在进程环境里设了（哪怕是空串用于临时模拟「无 Key」）就以它为准，
+    # 不再回落到注册表；只有完全没设时才去查用户级设置。
+    if name in os.environ:
+        return (os.environ.get(name) or "").strip()
+    if os.name != "nt":
+        return ""
+    try:
+        import winreg
+        for root, path in (
+            (winreg.HKEY_CURRENT_USER, "Environment"),
+            (winreg.HKEY_LOCAL_MACHINE,
+             r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        ):
+            try:
+                with winreg.OpenKey(root, path) as k:
+                    val, _ = winreg.QueryValueEx(k, name)
+                    if str(val).strip():
+                        return str(val).strip()
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return ""
+
+
 def _cfg() -> Dict[str, str]:
     """服务端只认环境变量，**从不落盘、也从不接受网页写入** —— 见 README 的零消耗说明。
 
     ANLANGEN_LLM_KEY / ANLANGEN_LLM_PROVIDER / ANLANGEN_LLM_BASE / ANLANGEN_LLM_MODEL
     """
-    provider = (os.environ.get("ANLANGEN_LLM_PROVIDER") or "").strip().lower()
+    provider = _env_var("ANLANGEN_LLM_PROVIDER").lower()
     preset = PRESETS.get(provider, {})
     return {
-        "key": (os.environ.get("ANLANGEN_LLM_KEY") or "").strip(),
-        "base": (os.environ.get("ANLANGEN_LLM_BASE") or preset.get("base")
+        "key": _env_var("ANLANGEN_LLM_KEY"),
+        "base": (_env_var("ANLANGEN_LLM_BASE") or preset.get("base")
                  or PRESETS["deepseek"]["base"]).rstrip("/"),
-        "model": (os.environ.get("ANLANGEN_LLM_MODEL") or preset.get("model")
+        "model": (_env_var("ANLANGEN_LLM_MODEL") or preset.get("model")
                   or PRESETS["deepseek"]["model"]).strip(),
         "provider": provider or "deepseek",
     }
@@ -174,7 +206,7 @@ def status() -> Dict[str, object]:
 def _cfg_with(override: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     """在服务端配置的基础上，用调用方临时带来的 key/模型覆盖（BYOK：谁用谁付费）。"""
     c = _cfg()
-    env_base = (os.environ.get("ANLANGEN_LLM_BASE") or "").strip()
+    env_base = _env_var("ANLANGEN_LLM_BASE")
     if override:
         prov = (override.get("provider") or "").strip().lower()
         preset = PRESETS.get(prov, {})
