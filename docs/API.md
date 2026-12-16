@@ -109,7 +109,7 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/brain/calibration?field=` | 三期：逐字段置信校准表/实际通过率/建议自动阈值（仅本企业复核记录；样本不足为 null） |
 | GET | `/api/brain/blue/status` | 四期：红蓝状态 `{airgap,blue,red}`（airgap 硬禁用蓝区） |
 | POST | `/api/brain/blue/preview` | 四期：本地脱敏预览 `{text, purpose?}` → `{session_id, masked, counts, placeholders}`，不外发 |
-| POST | `/api/brain/blue/send` | 四期：逐次授权外发 `{session_id, consent:true, purpose?}`；只发占位符，本地回填；重复发送/airgap/无授权均拒绝 |
+| POST | `/api/brain/blue/send` | 四期：逐次授权外发 `{session_id, consent:true, purpose?}`；只发占位符，本地回填；重复发送/airgap/无授权均拒绝；模型 Key 优先取 `X-LLM-Key`（BYOK，不落盘不共享），否则用服务端 `ANLANGEN_LLM_KEY`（全公司共用一把） |
 | GET | `/api/brain/blue/session?id=` | 四期：查看某次脱敏会话（仅脱敏文本与状态，不回映射表） |
 | GET | `/api/brain/egress` | 四期：出站台账 + 哈希链校验 + 零外发证明 |
 | GET | `/api/admin/overview?token=` | 实测指标 + 身份连续性 + 效率估算 |
