@@ -33,6 +33,9 @@ from anlangen.brain import store as brain, learn as brain_learn, model as brain_
 PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8766))
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
+# 桌面安装包：数据放包外（ANLANGEN_DATA_DIR），升级替换 app/ 不碰用户数据
+DATA = os.environ.get("ANLANGEN_DATA_DIR") or os.path.join(ROOT, "data")
+HOST = (os.environ.get("ANLANGEN_HOST") or "0.0.0.0").strip() or "0.0.0.0"
 
 store = Store()
 
@@ -241,7 +244,7 @@ def admin_token() -> str:
         return _admin_token_cache["t"]
     t = (os.environ.get("ANLANGEN_ADMIN_TOKEN") or "").strip()
     if not t:
-        p = os.path.join(ROOT, "data", "admin_token.txt")
+        p = os.path.join(DATA, "admin_token.txt")
         try:
             if os.path.exists(p):
                 t = open(p, encoding="utf-8").read().strip()
@@ -340,7 +343,7 @@ def _load_site_library() -> dict:
     """合并两份网站库，补齐完整 URL 与合规标记。"""
     sites = []
     for fn in ("sites_seed.json", "sites_seed_cn.json"):
-        p = os.path.join(ROOT, "data", fn)
+        p = os.path.join(DATA, fn)
         if not os.path.exists(p):
             continue
         try:
@@ -357,7 +360,7 @@ def _load_site_library() -> dict:
                 "compliance": s.get("compliance", "ok"),
             })
     # 可达性快照：数据里是「境内直连实测」的结果，标出来避免点到空白页
-    hp = os.path.join(ROOT, "data", "site_health.json")
+    hp = os.path.join(DATA, "site_health.json")
     reachable, checked = {}, ""
     if os.path.exists(hp):
         try:
@@ -1757,7 +1760,7 @@ def main():
     print(f" 打开 http://127.0.0.1:{PORT}")
     print(f" 站主看板 http://127.0.0.1:{PORT}/admin  （令牌：{admin_token()}）")
     print(f" 站主台（令牌/备案）http://127.0.0.1:{PORT}/owner")
-    print(f" 数据目录：{os.path.join(ROOT, 'data')}")
+    print(f" 数据目录：{DATA}")
     try:
         # 老令牌登记进台账：否则站主自己那张「总闸」在备案里查不到来处
         store.token_ensure_legacy(admin_token())
@@ -1774,7 +1777,7 @@ def main():
         print("             设置 ANLANGEN_LLM_KEY，或在网页「模型接入」里填自己的 Key")
     print(" Ctrl+C 停止")
     print("=" * 60)
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

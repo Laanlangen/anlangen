@@ -667,3 +667,13 @@ python tools/brain_e2e.py --file examples/trade/sec_lc_keyuan_2011.txt --purpose
 ## License
 
 [Apache License 2.0](./LICENSE) — 可自由使用、修改、商用，需保留署名与许可证声明。
+
+## Windows 桌面安装包（可更新）
+
+`python packaging/windows/build.py --out <输出目录>` 打出一份免装 Python 的绿色包：
+
+- `启动工作台.bat`：双击启动，内嵌 Python 运行时，只监听 `127.0.0.1`，自动打开 `/brain`；
+- `更新.bat`：从 GitHub 拉最新 `main`，**只替换 `app/` 源码**，`data/` 用户数据原样保留，失败自动回滚；
+  断网可用 `runtime\python.exe updater.py --zip 更新包.zip` 离线更新；`--check` 只检查不替换；
+- 数据目录可用 `ANLANGEN_DATA_DIR` 指向包外；`ANLANGEN_HOST` 控制监听地址（默认 `0.0.0.0`，桌面启动器设为 `127.0.0.1`）；
+- 安装包内不含任何 Key、管理令牌与历史运行数据，首次启动时自动生成/播种默认样例。

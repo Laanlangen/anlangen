@@ -137,7 +137,8 @@ EVENT_WEIGHTS = {"view_source": 0.4, "ignore": -0.2, "confirm_layout": 0.3,
 
 
 def brain_dir() -> str:
-    d = (os.environ.get("ANLANGEN_BRAIN_DIR") or "").strip() or os.path.join(_ROOT, "data", "brain")
+    data_root = os.environ.get("ANLANGEN_DATA_DIR") or os.path.join(_ROOT, "data")
+    d = (os.environ.get("ANLANGEN_BRAIN_DIR") or "").strip() or os.path.join(data_root, "brain")
     os.makedirs(d, exist_ok=True)
     return d
 

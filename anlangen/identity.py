@@ -35,8 +35,10 @@ import secrets
 from typing import Dict, Optional
 
 _SECRET_CACHE: Dict[str, bytes] = {}
-_SECRET_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "data", "id_secret.txt")
+_SECRET_FILE = os.path.join(
+    os.environ.get("ANLANGEN_DATA_DIR")
+    or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"),
+    "id_secret.txt")
 
 # 指纹各分量的判别力不同：canvas 最稳，时区/屏幕次之，核数与内存最容易被同型号撞上
 WEIGHTS = {"canvas": 3.0, "tz": 2.0, "screen": 2.0, "platform": 2.0,

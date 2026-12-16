@@ -1,0 +1,1098 @@
+{
+  "note": "从用户提供的50张网站推荐图提取。字段：名称/URL/分类/说明/合规标记。合规=exclude 的站点默认不纳入引擎（盗版或法律风险）。此文件为增量底座，用户后续发完约1000个网站后统一去重分组。",
+  "version": "0.1-seed",
+  "extracted_at": "2026-12-12",
+  "categories": {
+    "地球与实时": "卫星/航班/船舶/天气/地震/世界数据",
+    "地图与历史": "地图工具/历史地图/尺度对比",
+    "宇宙": "NASA/星图/天文",
+    "数据与可视化": "开放数据/可视化工具",
+    "阅读与档案": "图书/预印本/档案",
+    "博物馆与艺术": "在线博物馆/开放藏品",
+    "声音": "音乐地理/播客/维基声音化",
+    "学习成长": "MOOC/语言/知识工具",
+    "科研工具": "论文检索/摘要/引用/写作",
+    "设计灵感": "作品站/素材/配色",
+    "旅行探索": "摄像头/地图/路线",
+    "趣味互动": "创意小工具/解压游戏",
+    "开源项目": "GitHub 开源工具",
+    "资讯阅读": "外刊/深度文章",
+    "实务工具": "文档/编辑器/音频/PPT"
+  },
+  "sites": [
+    {
+      "name": "Zoom Earth",
+      "url": "https://zoom.earth",
+      "cat": "地球与实时",
+      "desc": "卫星实时图像"
+    },
+    {
+      "name": "Flightradar24",
+      "url": "flightradar24.com",
+      "cat": "地球与实时",
+      "desc": "天上所有飞机"
+    },
+    {
+      "name": "Marine Traffic",
+      "url": "https://marinetraffic.com",
+      "cat": "地球与实时",
+      "desc": "海上所有船"
+    },
+    {
+      "name": "Windy",
+      "url": "https://www.windy.com",
+      "cat": "地球与实时",
+      "desc": "风和风暴的实时地图"
+    },
+    {
+      "name": "Lightning Maps",
+      "url": "https://lightningmaps.org",
+      "cat": "地球与实时",
+      "desc": "全球闪电落地实况"
+    },
+    {
+      "name": "USGS Earthquake",
+      "url": "https://earthquake.usgs.gov",
+      "cat": "地球与实时",
+      "desc": "最新地震列表"
+    },
+    {
+      "name": "Worldometers",
+      "url": "worldometers.info",
+      "cat": "地球与实时",
+      "desc": "世界数据逐秒跳动"
+    },
+    {
+      "name": "Window Swap",
+      "url": "https://window-swap.com",
+      "cat": "旅行探索",
+      "desc": "从陌生人的窗户往外看"
+    },
+    {
+      "name": "MapCrunch",
+      "url": "https://mapcrunch.com",
+      "cat": "旅行探索",
+      "desc": "随机传送到地球任意一点"
+    },
+    {
+      "name": "Virtual Vacation",
+      "url": "https://virtualvacation.us",
+      "cat": "旅行探索",
+      "desc": "城市虚拟漫步"
+    },
+    {
+      "name": "Atlas Obscura",
+      "url": "https://atlasobscura.com",
+      "cat": "旅行探索",
+      "desc": "世界上最奇怪的地方目录"
+    },
+    {
+      "name": "The True Size",
+      "url": "https://thetruesize.com",
+      "cat": "地图与历史",
+      "desc": "拖动国家比较真实大小"
+    },
+    {
+      "name": "Submarine Cable Map",
+      "url": "https://submarinecablemap.com",
+      "cat": "地图与历史",
+      "desc": "互联网海底电缆地图"
+    },
+    {
+      "name": "Old Maps Online",
+      "url": "oldmapsonline.org",
+      "cat": "地图与历史",
+      "desc": "几百年前的地图"
+    },
+    {
+      "name": "David Rumsey",
+      "url": "https://davidrumsey.com",
+      "cat": "地图与历史",
+      "desc": "15万张历史地图"
+    },
+    {
+      "name": "OpenStreetMap",
+      "url": "openstreetmap.org",
+      "cat": "地图与历史",
+      "desc": "志愿者画出来的世界"
+    },
+    {
+      "name": "NASA Eyes",
+      "url": "https://eyes.nasa.gov",
+      "cat": "宇宙",
+      "desc": "3D漫游太阳系"
+    },
+    {
+      "name": "Stellarium Web",
+      "url": "stellarium-web.org",
+      "cat": "宇宙",
+      "desc": "浏览器里的真实星图"
+    },
+    {
+      "name": "APOD",
+      "url": "https://apod.nasa.gov",
+      "cat": "宇宙",
+      "desc": "NASA每日天文照片"
+    },
+    {
+      "name": "NASA Images",
+      "url": "https://images.nasa.gov",
+      "cat": "宇宙",
+      "desc": "NASA全部图像档案，免费"
+    },
+    {
+      "name": "Scale of the Universe 2",
+      "url": "https://htwins.net/scale2",
+      "cat": "宇宙",
+      "desc": "从原子到宇宙的尺度之旅"
+    },
+    {
+      "name": "Our World in Data",
+      "url": "https://ourworldindata.org",
+      "cat": "数据与可视化",
+      "desc": "基于真实数据的世界现状"
+    },
+    {
+      "name": "Pudding",
+      "url": "https://pudding.cool",
+      "cat": "数据与可视化",
+      "desc": "用数据讲的视觉长文"
+    },
+    {
+      "name": "Information is Beautiful",
+      "url": "https://informationisbeautiful.net",
+      "cat": "数据与可视化",
+      "desc": "复杂数据可视化"
+    },
+    {
+      "name": "Gapminder",
+      "url": "https://gapminder.org",
+      "cat": "数据与可视化",
+      "desc": "我们对世界的误解有多深"
+    },
+    {
+      "name": "World Bank Open Data",
+      "url": "data.worldbank.org",
+      "cat": "数据与可视化",
+      "desc": "世界银行开放数据"
+    },
+    {
+      "name": "Observable",
+      "url": "observablehq.com",
+      "cat": "数据与可视化",
+      "desc": "用实时代码做可视化"
+    },
+    {
+      "name": "Internet Archive",
+      "url": "archive.org",
+      "cat": "阅读与档案",
+      "desc": "数百万书籍影像软件"
+    },
+    {
+      "name": "Project Gutenberg",
+      "url": "https://gutenberg.org",
+      "cat": "阅读与档案",
+      "desc": "7万本版权过期的免费书"
+    },
+    {
+      "name": "Open Library",
+      "url": "openlibrary.org",
+      "cat": "阅读与档案",
+      "desc": "世界上每本书的记录"
+    },
+    {
+      "name": "Library of Congress",
+      "url": "https://loc.gov",
+      "cat": "阅读与档案",
+      "desc": "美国国会图书馆数字档案"
+    },
+    {
+      "name": "arXiv",
+      "url": "https://arxiv.org",
+      "cat": "阅读与档案",
+      "desc": "科学论文免费预印本"
+    },
+    {
+      "name": "Google Arts & Culture",
+      "url": "artsandculture.google.com",
+      "cat": "博物馆与艺术",
+      "desc": "在家逛世界各大博物馆"
+    },
+    {
+      "name": "Rijksmuseum",
+      "url": "https://rijksmuseum.nl",
+      "cat": "博物馆与艺术",
+      "desc": "高清艺术作品可下载"
+    },
+    {
+      "name": "Met Museum",
+      "url": "metmuseum.org",
+      "cat": "博物馆与艺术",
+      "desc": "大都会开放藏品"
+    },
+    {
+      "name": "WikiArt",
+      "url": "wikiaart.org",
+      "cat": "博物馆与艺术",
+      "desc": "25万件艺术作品"
+    },
+    {
+      "name": "Public Domain Review",
+      "url": "https://publicdomainreview.org",
+      "cat": "博物馆与艺术",
+      "desc": "被历史遗忘的视觉宝藏"
+    },
+    {
+      "name": "Europeana",
+      "url": "europeana.eu",
+      "cat": "博物馆与艺术",
+      "desc": "欧洲文化遗产档案"
+    },
+    {
+      "name": "Radiooooo",
+      "url": "https://radiooooo.com",
+      "cat": "声音",
+      "desc": "选国家和年代听那个时代的音乐"
+    },
+    {
+      "name": "Music Map",
+      "url": "musicmap.info",
+      "cat": "声音",
+      "desc": "音乐流派的族谱树"
+    },
+    {
+      "name": "Listen to Wikipedia",
+      "url": "https://listen.hatnote.com",
+      "cat": "声音",
+      "desc": "把维基百科实时编辑变成声音"
+    },
+    {
+      "name": "Neal.fun",
+      "url": "neal.fun",
+      "cat": "趣味互动",
+      "desc": "互动式知识小实验"
+    },
+    {
+      "name": "Science Daily",
+      "url": "https://sciencedaily.com",
+      "cat": "资讯阅读",
+      "desc": "科学新闻实时流"
+    },
+    {
+      "name": "Time and Date",
+      "url": "timeanddate.com",
+      "cat": "实务工具",
+      "desc": "时间、日出和天象"
+    },
+    {
+      "name": "Google Scholar",
+      "url": "https://scholar.google.com",
+      "cat": "科研工具",
+      "desc": "搜索学术论文、期刊、书籍"
+    },
+    {
+      "name": "Elicit",
+      "url": "https://elicit.org",
+      "cat": "科研工具",
+      "desc": "Summarise Paper，快速了解论文内容"
+    },
+    {
+      "name": "MyBib",
+      "url": "https://mybib.com",
+      "cat": "科研工具",
+      "desc": "自动生成参考文献/引用"
+    },
+    {
+      "name": "Quillbot",
+      "url": "quillbot.com",
+      "cat": "科研工具",
+      "desc": "Paraphrase / 语法检查"
+    },
+    {
+      "name": "Anna's Archive",
+      "url": "annas-archive.org",
+      "cat": "阅读与档案",
+      "desc": "找免费课本",
+      "compliance": "exclude",
+      "reason": "盗版资源站，法律风险"
+    },
+    {
+      "name": "Sci-Hub",
+      "url": "sci-hub.se",
+      "cat": "科研工具",
+      "desc": "查找受限论文",
+      "compliance": "exclude",
+      "reason": "盗版论文站，法律风险"
+    },
+    {
+      "name": "Z-Library",
+      "url": "z-library.sk",
+      "cat": "阅读与档案",
+      "desc": "电子书库",
+      "compliance": "exclude",
+      "reason": "盗版电子书站，法律风险"
+    },
+    {
+      "name": "Inspora",
+      "url": "inspora.com",
+      "cat": "设计灵感",
+      "desc": "全网设计作品按Web/Branding/Product/Motion分类"
+    },
+    {
+      "name": "Awwwards",
+      "url": "awwwards.com",
+      "cat": "设计灵感",
+      "desc": "网页设计界的奥斯卡"
+    },
+    {
+      "name": "GSAP Showcase",
+      "url": "https://gsap.com/showcase",
+      "cat": "设计灵感",
+      "desc": "动效和交互展示"
+    },
+    {
+      "name": "Refero Styles",
+      "url": "https://refero.design",
+      "cat": "设计灵感",
+      "desc": "按风格归类网站，给 design.md"
+    },
+    {
+      "name": "TradingAgents",
+      "url": "https://github.com/TauricResearch/TradingAgents",
+      "cat": "开源项目",
+      "desc": "AI多Agent量化交易框架"
+    },
+    {
+      "name": "LibreChat",
+      "url": "https://github.com/danny-avila/LibreChat",
+      "cat": "开源项目",
+      "desc": "一个界面接入多个大模型"
+    },
+    {
+      "name": "HyperFrames",
+      "url": "https://github.com/heygen-com/hyperframes",
+      "cat": "开源项目",
+      "desc": "开源视频生成引擎"
+    },
+    {
+      "name": "Fincept Terminal",
+      "url": "https://github.com/Fincept-Corporation/FinceptTerminal",
+      "cat": "开源项目",
+      "desc": "开源彭博终端"
+    },
+    {
+      "name": "MoneyPrinterTurbo",
+      "url": "https://github.com/harry0703/MoneyPrinterTurbo",
+      "cat": "开源项目",
+      "desc": "AI一键生成短视频"
+    },
+    {
+      "name": "Agentic Inbox",
+      "url": "https://github.com/cloudflare/agentic-inbox",
+      "cat": "开源项目",
+      "desc": "开源AI邮件助手"
+    },
+    {
+      "name": "VoxCPM",
+      "url": "https://github.com/OpenBMB/VoxCPM",
+      "cat": "开源项目",
+      "desc": "AI声音克隆"
+    },
+    {
+      "name": "Flowsint",
+      "url": "https://github.com/reconurge/flowsint",
+      "cat": "开源项目",
+      "desc": "OSINT情报分析工具"
+    },
+    {
+      "name": "agent-skills",
+      "url": "https://github.com/addyosmani/agent-skills",
+      "cat": "开源项目",
+      "desc": "Claude Code技能库"
+    },
+    {
+      "name": "Nango",
+      "url": "https://github.com/NangoHQ/nango",
+      "cat": "开源项目",
+      "desc": "开源API集成平台"
+    },
+    {
+      "name": "Word Forest",
+      "url": "wordforest.cc",
+      "cat": "学习成长",
+      "desc": "免费好用背单词网站"
+    },
+    {
+      "name": "SKELL",
+      "url": "skell.en",
+      "cat": "学习成长",
+      "desc": "英文词汇例句检索"
+    },
+    {
+      "name": "Youglish",
+      "url": "youglish.com",
+      "cat": "学习成长",
+      "desc": "YouTube视频里的真实语境发音"
+    },
+    {
+      "name": "Playphrase",
+      "url": "https://playphrase.me",
+      "cat": "学习成长",
+      "desc": "电影美剧里的真实片段发音"
+    },
+    {
+      "name": "Statista",
+      "url": "https://statista.com",
+      "cat": "数据与可视化",
+      "desc": "全球统计与市场研究平台"
+    },
+    {
+      "name": "Chinese Text Project",
+      "url": "https://ctext.org",
+      "cat": "阅读与档案",
+      "desc": "数字人文古籍平台"
+    },
+    {
+      "name": "Food Mood",
+      "url": "foodmood.art",
+      "cat": "趣味互动",
+      "desc": "生成式AI美食灵感"
+    },
+    {
+      "name": "LitCharts",
+      "url": "https://litcharts.com",
+      "cat": "学习成长",
+      "desc": "英语文学作品学习与分析指南"
+    },
+    {
+      "name": "iversity",
+      "url": "iversity.com",
+      "cat": "学习成长",
+      "desc": "一站式MOOC学习"
+    },
+    {
+      "name": "香蕉空间",
+      "url": "https://banana-space.com",
+      "cat": "学习成长",
+      "desc": "中文数学社区Wiki"
+    },
+    {
+      "name": "QuantStart",
+      "url": "quantstart.com",
+      "cat": "学习成长",
+      "desc": "量化交易学习平台"
+    },
+    {
+      "name": "Notepad++",
+      "url": "notepad-plus-plus.org",
+      "cat": "实务工具",
+      "desc": "轻量代码编辑器"
+    },
+    {
+      "name": "Heimatforschung Regensburg",
+      "url": "https://www.heimatforschung-regensburg.de",
+      "cat": "阅读与档案",
+      "desc": "地方志数字资料库"
+    },
+    {
+      "name": "VocalRemover",
+      "url": "https://vocalremover.org",
+      "cat": "实务工具",
+      "desc": "免费在线音频处理"
+    },
+    {
+      "name": "欧洲语言文学网",
+      "url": "eurolit.uni-hamburg.de",
+      "cat": "学习成长",
+      "desc": "欧洲语言文学资源"
+    },
+    {
+      "name": "汉语大辞典",
+      "url": "https://hanyu.dict.cn",
+      "cat": "学习成长",
+      "desc": "汉语辞典"
+    },
+    {
+      "name": "纽约时报中文网",
+      "url": "cn.nytimes.com",
+      "cat": "资讯阅读",
+      "desc": "中英双语外刊"
+    },
+    {
+      "name": "Aeon",
+      "url": "https://aeon.co",
+      "cat": "资讯阅读",
+      "desc": "哲学/科学/社会深度文章，部分有音频"
+    },
+    {
+      "name": "Psychology Today",
+      "url": "https://psychologytoday.com",
+      "cat": "资讯阅读",
+      "desc": "通俗心理学文章"
+    },
+    {
+      "name": "Design.com",
+      "url": "https://design.com",
+      "cat": "设计灵感",
+      "desc": "AI智能设计平台"
+    },
+    {
+      "name": "The Useless Web",
+      "url": "https://www.theuselessweb.com",
+      "cat": "趣味互动",
+      "desc": "随机跳转奇怪网站"
+    },
+    {
+      "name": "Pointer Pointer",
+      "url": "pointerpointer.com",
+      "cat": "趣味互动",
+      "desc": "鼠标停哪照片里的人指到哪"
+    },
+    {
+      "name": "Staggering Beauty",
+      "url": "https://staggeringbeauty.com",
+      "cat": "趣味互动",
+      "desc": "荧光蠕虫随鼠标扭动"
+    },
+    {
+      "name": "HackerTyper",
+      "url": "hackertyper.com",
+      "cat": "趣味互动",
+      "desc": "随便敲键盘生成代码"
+    },
+    {
+      "name": "狗屁不通文章生成器",
+      "url": "suoyou.top",
+      "cat": "趣味互动",
+      "desc": "输入标题生成万字长文"
+    },
+    {
+      "name": "彩虹屁生成器",
+      "url": "chp.shaodiao.app",
+      "cat": "趣味互动",
+      "desc": "一键生成花式夸赞"
+    },
+    {
+      "name": "Feed the Fish",
+      "url": "feedthefish.com",
+      "cat": "趣味互动",
+      "desc": "点击喂鱼，治愈"
+    },
+    {
+      "name": "Hammy Home",
+      "url": "https://www.hammyhome.com",
+      "cat": "趣味互动",
+      "desc": "在浏览器养电子仓鼠"
+    },
+    {
+      "name": "Quick Draw",
+      "url": "quickdraw.withgoogle.com",
+      "cat": "趣味互动",
+      "desc": "谷歌AI绘画猜谜"
+    },
+    {
+      "name": "FUUN.FUN",
+      "url": "https://fuun.fun",
+      "cat": "趣味互动",
+      "desc": "上千个奇趣小游戏"
+    },
+    {
+      "name": "俄罗斯方块React版",
+      "url": "https://chvin.github.io/react-tetris",
+      "cat": "趣味互动",
+      "desc": "经典俄罗斯方块网页版"
+    },
+    {
+      "name": "Rubik's Cube",
+      "url": "https://www.rubikscube.info",
+      "cat": "趣味互动",
+      "desc": "3D魔方模拟器"
+    },
+    {
+      "name": "人生模拟器",
+      "url": "remaker-lifestyle.github.io",
+      "cat": "趣味互动",
+      "desc": "文字冒险游戏"
+    },
+    {
+      "name": "舔狗日记",
+      "url": "tiangou999.com",
+      "cat": "趣味互动",
+      "desc": "每天更新一条舔狗语录"
+    },
+    {
+      "name": "沙雕新闻",
+      "url": "shadiao.news",
+      "cat": "趣味互动",
+      "desc": "荒诞真实新闻"
+    },
+    {
+      "name": "Find the Emoji",
+      "url": "find-the-emoji-game.netlify.app",
+      "cat": "趣味互动",
+      "desc": "在移动emoji中找静止的那个"
+    },
+    {
+      "name": "Perfect Circle",
+      "url": "perfect-circle.now.sh",
+      "cat": "趣味互动",
+      "desc": "按住鼠标画圆挑战"
+    },
+    {
+      "name": "CPS Counter",
+      "url": "https://cps-counter.com",
+      "cat": "趣味互动",
+      "desc": "测试手速"
+    },
+    {
+      "name": "Weave Silk",
+      "url": "https://weavesilk.com",
+      "cat": "趣味互动",
+      "desc": "交互式对称绘画"
+    },
+    {
+      "name": "Incredibox",
+      "url": "https://incredibox.com",
+      "cat": "趣味互动",
+      "desc": "拖拽角色生成节奏音乐"
+    },
+    {
+      "name": "This is Sand",
+      "url": "https://thisissand.com",
+      "cat": "趣味互动",
+      "desc": "在线彩色沙画"
+    },
+    {
+      "name": "Little Alchemy 2",
+      "url": "https://littlealchemy2.com",
+      "cat": "趣味互动",
+      "desc": "从四种基础元素组合万物"
+    },
+    {
+      "name": "Zoom Quilt",
+      "url": "https://zoomquilt.org",
+      "cat": "趣味互动",
+      "desc": "无限缩放画作"
+    },
+    {
+      "name": "Emoji Mix",
+      "url": "https://emojimix.com",
+      "cat": "趣味互动",
+      "desc": "合成两个emoji生成新表情"
+    },
+    {
+      "name": "Bongo Cat",
+      "url": "bongocat.net",
+      "cat": "趣味互动",
+      "desc": "猫咪打鼓"
+    },
+    {
+      "name": "Free Piano",
+      "url": "freepiano.cn",
+      "cat": "趣味互动",
+      "desc": "网页版钢琴"
+    },
+    {
+      "name": "WordArt",
+      "url": "https://wordart.com",
+      "cat": "趣味互动",
+      "desc": "输入文字生成词云图"
+    },
+    {
+      "name": "Meme Generator",
+      "url": "imgflip.com/memegenerator",
+      "cat": "趣味互动",
+      "desc": "在线制作梗图"
+    },
+    {
+      "name": "通缉海报生成",
+      "url": "wantedposter.meme",
+      "cat": "趣味互动",
+      "desc": "上传照片生成通缉令海报"
+    },
+    {
+      "name": "对联AI",
+      "url": "duilian.ai",
+      "cat": "趣味互动",
+      "desc": "输入上联自动生成下联"
+    },
+    {
+      "name": "Waifu2x",
+      "url": "waifu2x.udp.jp",
+      "cat": "趣味互动",
+      "desc": "生成二次元老婆形象"
+    },
+    {
+      "name": "Coursera",
+      "url": "https://coursera.org",
+      "cat": "学习成长",
+      "desc": "全球顶尖大学在线课程"
+    },
+    {
+      "name": "edX",
+      "url": "https://edx.org",
+      "cat": "学习成长",
+      "desc": "哈佛MIT联合创办"
+    },
+    {
+      "name": "Khan Academy",
+      "url": "https://khanacademy.org",
+      "cat": "学习成长",
+      "desc": "免费K12到大学课程"
+    },
+    {
+      "name": "中国大学MOOC",
+      "url": "https://icourse163.org",
+      "cat": "学习成长",
+      "desc": "全国高校精品课程"
+    },
+    {
+      "name": "学堂在线",
+      "url": "https://xuetangx.com",
+      "cat": "学习成长",
+      "desc": "清华发起的在线教育平台"
+    },
+    {
+      "name": "网易公开课",
+      "url": "https://open.163.com",
+      "cat": "学习成长",
+      "desc": "TED、可汗学院等国际资源中文字幕版"
+    },
+    {
+      "name": "Duolingo",
+      "url": "https://duolingo.com",
+      "cat": "学习成长",
+      "desc": "游戏化语言学习"
+    },
+    {
+      "name": "扇贝单词",
+      "url": "https://shanbay.com",
+      "cat": "学习成长",
+      "desc": "科学记忆法背单词"
+    },
+    {
+      "name": "All History",
+      "url": "https://allhistory.com",
+      "cat": "学习成长",
+      "desc": "时间轴+人物关系图谱"
+    },
+    {
+      "name": "知妖/妖怪网",
+      "url": "cbai.gui.com",
+      "cat": "阅读与档案",
+      "desc": "收录2200+妖鬼怪异数据库"
+    },
+    {
+      "name": "书格",
+      "url": "https://shuge.org",
+      "cat": "阅读与档案",
+      "desc": "开放在线古籍图书馆"
+    },
+    {
+      "name": "Internet Archive Books",
+      "url": "archive.org",
+      "cat": "阅读与档案",
+      "desc": "全球最大免费电子图书馆"
+    },
+    {
+      "name": "古登堡计划",
+      "url": "https://gutenberg.org",
+      "cat": "阅读与档案",
+      "desc": "公版名著免费下载"
+    },
+    {
+      "name": "IMSLP",
+      "url": "https://imslp.org",
+      "cat": "声音",
+      "desc": "国际乐谱库"
+    },
+    {
+      "name": "Poets.org",
+      "url": "https://poets.org",
+      "cat": "学习成长",
+      "desc": "美国诗人协会，收录3400+诗人"
+    },
+    {
+      "name": "WolframAlpha",
+      "url": "https://wolframalpha.com",
+      "cat": "学习成长",
+      "desc": "计算知识搜索引擎"
+    },
+    {
+      "name": "Snopes",
+      "url": "https://snopes.com",
+      "cat": "资讯阅读",
+      "desc": "全球知名事实核查网站"
+    },
+    {
+      "name": "Wikipedia EN",
+      "url": "en.wikipedia.org",
+      "cat": "阅读与档案",
+      "desc": "维基百科英文版"
+    },
+    {
+      "name": "Brookings Institution",
+      "url": "brookings.edu",
+      "cat": "资讯阅读",
+      "desc": "顶级智库深度研究报告"
+    },
+    {
+      "name": "Radio Garden",
+      "url": "radio.garden",
+      "cat": "旅行探索",
+      "desc": "3D地球仪点击收听全球电台"
+    },
+    {
+      "name": "Drive & Listen",
+      "url": "driveandlisten.herokuapp.com",
+      "cat": "旅行探索",
+      "desc": "第一视角全球城市驾驶+当地电台"
+    },
+    {
+      "name": "AirPano",
+      "url": "https://airpano.com",
+      "cat": "旅行探索",
+      "desc": "全球景点360°全景航拍"
+    },
+    {
+      "name": "SkylineWebcams",
+      "url": "https://skylinewebcams.com",
+      "cat": "旅行探索",
+      "desc": "全球实时高清摄像头"
+    },
+    {
+      "name": "EarthCam",
+      "url": "earthcam.com",
+      "cat": "旅行探索",
+      "desc": "全球实时摄像头图像"
+    },
+    {
+      "name": "故宫全景",
+      "url": "https://digicol.dpm.org.cn",
+      "cat": "旅行探索",
+      "desc": "3D全景故宫"
+    },
+    {
+      "name": "Detour Map",
+      "url": "detourmap.com",
+      "cat": "旅行探索",
+      "desc": "全球隐藏地点互动地图"
+    },
+    {
+      "name": "GeoGuessr",
+      "url": "https://geoguessr.com",
+      "cat": "旅行探索",
+      "desc": "随机街景猜地理位置"
+    },
+    {
+      "name": "Earth nullschool",
+      "url": "https://earth.nullschool.net",
+      "cat": "地球与实时",
+      "desc": "实时风场洋流气象动态地球"
+    },
+    {
+      "name": "唐宋诗人文学编年地图",
+      "url": "https://www.allhistory.com/map",
+      "cat": "地图与历史",
+      "desc": "展示诗人轨迹与诗作"
+    },
+    {
+      "name": "Seaside Station",
+      "url": "https://seaside-station.com",
+      "cat": "声音",
+      "desc": "日本47个都道府县看海车站合集"
+    },
+    {
+      "name": "Tree.fm",
+      "url": "https://tree.fm",
+      "cat": "声音",
+      "desc": "收集世界各地森林声音"
+    },
+    {
+      "name": "VirtOcean",
+      "url": "https://virtocean.com",
+      "cat": "声音",
+      "desc": "模拟大海与海底声音"
+    },
+    {
+      "name": "Lonely Planet",
+      "url": "https://lonelyplanet.com",
+      "cat": "旅行探索",
+      "desc": "经典旅行路线与打卡点"
+    },
+    {
+      "name": "Time Out",
+      "url": "https://timeout.com",
+      "cat": "旅行探索",
+      "desc": "全球大城市吃喝玩乐展览资讯"
+    },
+    {
+      "name": "Beach Atlas",
+      "url": "beachatlas.com",
+      "cat": "旅行探索",
+      "desc": "查询全球沙滩的网站"
+    },
+    {
+      "name": "Gigapan",
+      "url": "gigapan.com",
+      "cat": "旅行探索",
+      "desc": "千亿像素看城市细节"
+    },
+    {
+      "name": "Bored Panda",
+      "url": "boredpanda.com",
+      "cat": "设计灵感",
+      "desc": "全球创意艺术视觉聚合"
+    },
+    {
+      "name": "Gallerix",
+      "url": "https://gallerix.ru",
+      "cat": "设计灵感",
+      "desc": "17万+世界名画在线欣赏"
+    },
+    {
+      "name": "FilmGrab",
+      "url": "film-grab.com",
+      "cat": "设计灵感",
+      "desc": "百年电影高清截图库"
+    },
+    {
+      "name": "USEUM",
+      "url": "https://useum.org",
+      "cat": "设计灵感",
+      "desc": "联合六大博物馆，在线逛免费下载"
+    },
+    {
+      "name": "鸠摩搜书",
+      "url": "https://jiumodiary.com",
+      "cat": "阅读与档案",
+      "desc": "全网电子书聚合搜索"
+    },
+    {
+      "name": "猫影搜索",
+      "url": "maoyingsou.com",
+      "cat": "阅读与档案",
+      "desc": "聚合影视短剧资源搜索"
+    },
+    {
+      "name": "Pixabay",
+      "url": "pixabay.com",
+      "cat": "设计灵感",
+      "desc": "免费免版权图片视频音乐素材"
+    },
+    {
+      "name": "Unsplash",
+      "url": "unsplash.com",
+      "cat": "设计灵感",
+      "desc": "高质量免费摄影图库"
+    },
+    {
+      "name": "Pexels",
+      "url": "pexels.com",
+      "cat": "设计灵感",
+      "desc": "免费高清图片视频素材库"
+    },
+    {
+      "name": "Flaticon",
+      "url": "flaticon.com",
+      "cat": "设计灵感",
+      "desc": "超百万矢量图标下载"
+    },
+    {
+      "name": "Storyset",
+      "url": "storyset.com",
+      "cat": "设计灵感",
+      "desc": "免费插画下载，支持自定义"
+    },
+    {
+      "name": "Old Book Illustrations",
+      "url": "https://oldbookillustrations.com",
+      "cat": "设计灵感",
+      "desc": "18-19世纪古书插画，免费商用"
+    },
+    {
+      "name": "Book Cover Archive",
+      "url": "https://bookcoverarchive.com",
+      "cat": "设计灵感",
+      "desc": "书籍封面设计参考库"
+    },
+    {
+      "name": "站酷",
+      "url": "https://zcool.com.cn",
+      "cat": "设计灵感",
+      "desc": "国内综合创意设计社区"
+    },
+    {
+      "name": "Behance",
+      "url": "behance.net",
+      "cat": "设计灵感",
+      "desc": "Adobe旗下设计师作品展示平台"
+    },
+    {
+      "name": "Dribbble",
+      "url": "https://dribbble.com",
+      "cat": "设计灵感",
+      "desc": "设计师作品分享与灵感社区"
+    },
+    {
+      "name": "Open Culture",
+      "url": "https://openculture.com",
+      "cat": "学习成长",
+      "desc": "1700+免费大学课程、1150部电影、800+电子书"
+    },
+    {
+      "name": "Reddit",
+      "url": "reddit.com",
+      "cat": "资讯阅读",
+      "desc": "观察世界的窗口"
+    },
+    {
+      "name": "WORLD Policy Analysis Center",
+      "url": "https://worldpolicycenter.org",
+      "cat": "数据与可视化",
+      "desc": "全球政策研究，交互式地图可视化"
+    },
+    {
+      "name": "The Book of Secret Knowledge",
+      "url": "https://github.com/trimstray/the-book-of-secret-knowledge",
+      "cat": "开源项目",
+      "desc": "灵感清单、手册、 cheat sheets 合集"
+    },
+    {
+      "name": "inyl537 刷题站",
+      "url": "https://inyl537.xin",
+      "cat": "学习成长",
+      "desc": "自建刷题网站，数学/英语/物理真题"
+    },
+    {
+      "name": "PPT一键生成",
+      "url": "ppt.hoduan.com",
+      "cat": "实务工具",
+      "desc": "AI生成PPT，免费一页"
+    },
+    {
+      "name": "Text to Handwriting",
+      "url": "text-to-handwriting.net",
+      "cat": "实务工具",
+      "desc": "文字转手写，免费无水印"
+    },
+    {
+      "name": "Handwriting.live",
+      "url": "handwriting.live",
+      "cat": "实务工具",
+      "desc": "多种手写风格"
+    },
+    {
+      "name": "Vtool Handwriting",
+      "url": "https://vtool.pro/handwriting",
+      "cat": "实务工具",
+      "desc": "在线生成手写体文稿"
+    },
+    {
+      "name": "凹凸工坊",
+      "url": "https://autohanding.com",
+      "cat": "实务工具",
+      "desc": "AI模拟真实手写笔迹"
+    }
+  ]
+}

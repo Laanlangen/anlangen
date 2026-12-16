@@ -48,3 +48,13 @@ private/
 .vscode/
 .idea/
 *.swp
+packaging/windows/.cache/
+
+# 桌面安装包构建缓存
+dist/
+packaging/windows/.cache/
+
+# 运行时状态
+data/token_ledger.jsonl
+data/tokens_backup.json
+data/brain/

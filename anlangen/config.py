@@ -41,8 +41,9 @@ DECAY_BASE = 0.5
 # 正文抽取最小长度（过短视为无效）
 MIN_BODY_LEN = 40
 
-# 数据目录
-DATA_DIR = "data"
-STORE_FILE = "data/store.json"
-AUDIT_FILE = "data/audit.jsonl"
-REPORT_FILE = "data/report.md"
+# 数据目录：桌面安装包用 ANLANGEN_DATA_DIR 指向包外持久目录，升级源码不丢数据
+import os as _os
+DATA_DIR = (_os.environ.get("ANLANGEN_DATA_DIR") or "data").rstrip("/\\") or "data"
+STORE_FILE = _os.path.join(DATA_DIR, "store.json")
+AUDIT_FILE = _os.path.join(DATA_DIR, "audit.jsonl")
+REPORT_FILE = _os.path.join(DATA_DIR, "report.md")
