@@ -584,6 +584,7 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 - `tools/brain.py`：命令行覆盖一至四期：`extract / list / show / review`、`teach / lexicon / relearn`、`classify train|predict`、`sentences / sentence-feedback / calibration`、`signals / suggest / event`、`blue preview|send|status / egress`。
 - 接口：`POST /api/brain/extract`、`POST /api/brain/review`、`POST /api/brain/event`、`GET /api/brain/docs`、`GET /api/brain/doc?id=&full=1`、`GET /api/brain/signals`、`GET /api/brain/suggest?id=`（企业令牌鉴权，按令牌 `org` 隔离）。
 - 隐式反馈（弱信号，仅本地）：`view_source`(0.4) 点开原文对照、`ignore`(-0.2) 忽略字段、`confirm_layout`(0.3) 连续确认同一版式；显式复核 `confirm/correct` 1.0、`reject` -1.0，按字段汇总的权重可在 `/api/brain/signals` 核查，不做黑箱。
+- 零标注学习（不逼员工标注）：员工正常「整单采用 / 导出」结果即记一次弱确认（`POST /api/brain/accept` 或 `tools/brain.py accept <doc_id>`，权重 0.5，同一结果重复采用不重复计分）；显式确认=1.0，「更正」按更正值的真实位置重教并把原错模板记否决，「驳回」一票降权；有效分（确认 + 0.5×采用）≥3 且确认>否决才升为自动。冲突字段不因采用变成结论。
 - 领域词候选（不靠通用词表）：`suggest_terms` 用冒号前标签、引号/书名号内说法、高频 3–6 字片段找「这家企业文档自己的关键词」，人只需认领/命名，不用手写正则。
 - 校准 ≠ 训练：逐字段用本企业历史确认记录算「置信档 → 实际通过率」的查表并滚动更新，不改规则、不做梯度更新，可解释、可回滚。
 - 真实夹具：`examples/real/`（海关总署公告、上交所上市公司公告、政府采购招标公告，均带公开 URL）；`examples/trade/` 是**真实外贸单证**：SEC 备案的真实 SWIFT MT700 信用证、广东松发陶瓷 6 艘 VLCC 出口合同公告、吉林大学允许进口设备招标公告（均带公开 URL / sha256 / 解析文本）。
@@ -606,6 +607,7 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 - 模型通道：默认走 `llm.chat`（OpenAI 兼容 / Ollama，需配 `ANLANGEN_LLM_KEY` 或自托管），也可注入自定义 callable；未配置时拒绝外发、不记假记录。
 - DeepSeek 默认模型已更新为 `deepseek-flash`（旧 `deepseek-chat/ reasoner` 已于 2026-07-24 下线）；BYOK 通过 `X-LLM-Key`/`X-LLM-Provider`/`X-LLM-Model` 请求头临时覆盖，不落盘。员工无需各自持 Key：企业服务端配一把共享 Key + 企业令牌逐次授权即可；想自己付费的员工再走 BYOK。
 - 真实模型端到端实测脚本：`tools/brain_e2e.py --file examples/trade/sec_lc_keyuan_2011.txt --purpose "信用证要素中文摘要" --show-result`（Key 只读环境变量；输出耗时、token 用量、按官方刊例估算的费用、外发台账哈希）；本地 Ollama 或带免费额度的服务商可 0 成本跑通。
+- 综合实跑脚本：`tools/brain_full_run.py --report ../demo/四期综合实跑记录.md`——6 份真实公开单证（信用证/出口合同/进口招标/政采/海关/上市公司公告）走完一至四期 + 蓝区；未配 `ANLANGEN_LLM_KEY` 时自动起本机模拟端点（不联网不计费）并在输出标注。
 
 ```bash
 python -m unittest tests.test_brain tests.test_trade tests.test_brain_phases -v

@@ -96,6 +96,7 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | | ↳ 文档形状与插件分工见 `docs/PLUGIN-CONTRACT.md`；解析/翻译/LQA 在独立插件项目里做 |
 | POST | `/api/brain/extract` | 企业规则大脑（一期）抽取：`{text,title?}` 或 `{file:{name,data(base64)}}`；返回 `{id,fields[],stats,conflicts,uses_llm:false,egress:"none"}`，字段带 `start/end/rule_id/conf/status(auto\|review)`，同字段多值标冲突转待核 |
 | POST | `/api/brain/review` | 复核 `{doc_id,id,action:confirm\|correct\|reject,value?}`；沉淀为本企业标注样本（独立库，跨企业隔离） |
+| POST | `/api/brain/accept` | 零标注学习：整体采用一份抽取结果 `{doc_id}`（导出/复制/入单证即弱确认）→ 待核学习模板字段 passive+1（权重 0.5，同字段重复采用不重复计分）；显式确认+被动采用达到有效分 3 且否决少于确认即升为自动；冲突字段不会因此变成结论 |
 | POST | `/api/brain/event` | 隐式反馈 `{doc_id,id?,event:view_source\|ignore\|confirm_layout,field?}`；弱信号仅入本地学习池 |
 | GET | `/api/brain/docs?limit=` / `/api/brain/doc?id=&full=1` | 本企业大脑文档列表 / 单文档字段与统计；`full=1` 返回正文 `text`（供 `/brain` 工作台标注原文） |
 | GET | `/api/brain/signals?doc_id=` | 学习池信号汇总（显式权重 1.0、隐式按事件权重，可核查） |

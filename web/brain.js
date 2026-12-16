@@ -690,6 +690,15 @@ $('#btnRefresh').addEventListener('click', async () => {
 });
 $('#fileInput').addEventListener('change', onFileChange);
 $('#uploadForm').addEventListener('submit', doUpload);
+$('#btnAccept').addEventListener('click', async () => {
+  if (!CUR) return;
+  const res = await api('/api/brain/accept', { doc_id: CUR.id });
+  if (!res.ok) { toast(res.error || '采用失败'); return; }
+  const pro = (res.promoted || []).length;
+  toast(`已整单采用 ${res.accepted} 条：无需逐条标注，采用已记为弱确认` +
+    (pro ? `；${pro} 个模板升为自动` : res.learned_pending ? `；${res.learned_pending} 条待核模板累计采用次数` : ''));
+  await reloadCurrent(true);
+});
 $('#btnReExtract').addEventListener('click', async () => {
   const ok = await doReExtract(false);
   if (ok) toast('已重新抽取并刷新学习字段');

@@ -20,6 +20,24 @@ from . import trade as _trade
 
 _PAD = 10
 _LAYOUT_MIN = 0.72
+PASSIVE_W = 0.5  # 「采用」弱确认权重：显式确认=1.0，采用一次=0.5，满分 3 升自动
+
+
+def effective(confirms: int, passive: int = 0) -> float:
+    return float(confirms or 0) + PASSIVE_W * float(passive or 0)
+
+
+def is_active(confirms: int, passive: int, rejections: int) -> bool:
+    sc = effective(confirms, passive)
+    return sc > float(rejections or 0) and sc >= 1.0
+
+
+def is_promoted(confirms: int, passive: int, rejections: int) -> bool:
+    return effective(confirms, passive) >= 3.0 and float(confirms or 0) > float(rejections or 0)
+
+
+def promote_score(confirms: int, passive: int) -> float:
+    return round(effective(confirms, passive), 2)
 
 
 def _now() -> str:
@@ -98,8 +116,14 @@ _VALUE_PAT = {
     "amount": (r"[¥￥$]?[ \t]*\d[\d,，]*(?:\.\d+)?[ \t]*(?:亿元|万元|元|美元|USD|EUR|HKD)?"
                r"|\d[\d,，]*(?:\.\d+)?[ \t]*(?:亿元|万元|元|美元)"),
     "percent": r"\d+(?:\.\d+)?[ \t]*%",
-    "text": r"[^\n，。；;]{1,24}",
+    "text": r"[^\s，。；;：:]{1,24}",
 }
+
+# 文本类学习值不能是这些「另一个标签」开头：防止左锚点过短（如「采购单位」）
+# 把同行后面的「采购单位地址…」「采购单位联系方式…」误当成同一个字段的值。
+_LABEL_PREFIXES = ("地址", "地 址", "电话", "联系电话", "联系方式", "联系人", "邮编",
+                   "邮箱", "传真", "开户", "账号", "税号", "网址", "名称", "单位名称",
+                   "日期", "时间", "金额", "备注", "行政区域", "公告时间")
 
 
 def _context(text: str, start: int, end: int):
@@ -112,7 +136,13 @@ def _context(text: str, start: int, end: int):
 
 
 def learn_from_review(org: str, doc_id: int, row: Dict, action: str, value: str) -> Dict:
-    """人工确认/更正/驳回后自动归纳锚点模板（只进本企业 sqlite）。"""
+    """人工确认/更正/驳回后自动归纳锚点模板（只进本企业 sqlite）。
+
+    - confirm：按被确认的原文位置 +1 显式确认；
+    - correct：更正后的值若能在原文定位，按**新值**位置归纳正确锚点，同时给原错模板记一次
+      否决（改错即停用错模板，不用人再去点驳回）；更正值不在原文则只存样本，不污染模板；
+    - reject：原模板否决 +1。
+    """
     start, end = int(row.get("start") or 0), int(row.get("end") or 0)
     if end <= start:
         return {"ok": False, "error": "缺少原文偏移"}
@@ -123,43 +153,73 @@ def learn_from_review(org: str, doc_id: int, row: Dict, action: str, value: str)
     text = d["text"] or ""
     if end > len(text):
         return {"ok": False, "error": "偏移越界"}
-    left, right = _context(text, start, end)
     field = row.get("field") or ""
     now = _now()
     if action == "reject":
         with store._conn(org) as c:
             c.execute("UPDATE templates SET rejections=rejections+1, updated_at=? "
                       "WHERE field=? AND left_ctx=? AND right_ctx=?",
-                      (now, field, left, right))
+                      (now, field, _context(text, start, end)[0], _context(text, start, end)[1]))
             c.commit()
         return {"ok": True, "action": "reject", "learned": False}
 
+    if action == "correct":
+        val = (value or "").strip()
+        if not val:
+            return {"ok": True, "action": "correct", "learned": False, "note": "没有更正后的值"}
+        pos = text.find(val)
+        # 原错模板若来自学习模板：改错即否决它（降权停用），避免下次再错
+        rid = str(row.get("rule_id") or "")
+        if rid.startswith("learned:tpl_"):
+            try:
+                tid = int(rid.split("_")[-1])
+                with store._conn(org) as c:
+                    c.execute("UPDATE templates SET rejections=rejections+1, updated_at=? WHERE id=?",
+                              (now, tid))
+                    c.execute("UPDATE templates SET confirms=rejections WHERE id=? AND confirms>=rejections",
+                              (tid,))
+                    c.commit()
+            except ValueError:
+                pass
+        if pos < 0:
+            return {"ok": True, "action": "correct", "learned": False,
+                    "note": "更正后的值不在原文，未归纳锚点（复核样本已保存）"}
+        start, end = pos, pos + len(val)
+        value = val
+    left, right = _context(text, start, end)
     kind = _kind(value or row.get("value") or "")
     label = row.get("label") or field
     sample = (value or row.get("value") or "")[:80]
     with store._conn(org) as c:
         c.execute(
             "INSERT INTO templates(field,label,left_ctx,right_ctx,kind,hits,confirms,"
-            "rejections,sample,created_at,updated_at) VALUES(?,?,?,?,?,1,1,0,?,?,?) "
+            "rejections,passive,sample,created_at,updated_at) VALUES(?,?,?,?,?,1,1,0,0,?,?,?) "
             "ON CONFLICT(field,left_ctx,right_ctx) DO UPDATE SET "
             "confirms=confirms+1, hits=hits+1, kind=excluded.kind, label=excluded.label, "
             "sample=excluded.sample, updated_at=excluded.updated_at",
             (field, label, left, right, kind, sample, now, now))
-        r = c.execute("SELECT id, confirms, rejections FROM templates WHERE field=? AND left_ctx=? "
+        r = c.execute("SELECT id, confirms, rejections, passive FROM templates WHERE field=? AND left_ctx=? "
                       "AND right_ctx=?", (field, left, right)).fetchone()
         c.commit()
     return {"ok": True, "action": action, "learned": True, "template_id": int(r["id"]),
-            "confirms": int(r["confirms"]), "kind": kind,
-            "promote_to_auto": int(r["confirms"]) >= 3}
+            "confirms": int(r["confirms"]), "passive": int(r["passive"]), "kind": kind,
+            "promote_to_auto": is_promoted(r["confirms"], r["passive"], r["rejections"])}
 
 
 def lexicon(org: str, limit: int = 50) -> Dict:
     with store._conn(org) as c:
         rows = c.execute(
             "SELECT id, field, label, left_ctx, right_ctx, kind, hits, confirms, rejections, "
-            "sample, updated_at FROM templates ORDER BY confirms DESC, id DESC LIMIT ?",
-            (int(limit),)).fetchall()
-    return {"ok": True, "count": len(rows), "templates": [store._row(r) for r in rows]}
+            "passive, sample, updated_at FROM templates "
+            "ORDER BY (confirms + ? * passive) DESC, id DESC LIMIT ?",
+            (PASSIVE_W, int(limit))).fetchall()
+    out = []
+    for r in rows:
+        x = store._row(r)
+        x["effective"] = effective(x["confirms"], x.get("passive", 0))
+        x["promoted"] = is_promoted(x["confirms"], x.get("passive", 0), x["rejections"])
+        out.append(x)
+    return {"ok": True, "count": len(out), "templates": out}
 
 
 def _recompute(res: Dict, extra: List[Dict]) -> Dict:
@@ -202,16 +262,23 @@ def apply_learned(org: str, text: str, res: Dict) -> Dict:
     text = text or ""
     with store._conn(org) as c:
         rows = c.execute(
-            "SELECT id, field, label, left_ctx, right_ctx, kind, confirms, rejections "
-            "FROM templates WHERE confirms > rejections AND confirms >= 1 ORDER BY confirms DESC"
+            "SELECT id, field, label, left_ctx, right_ctx, kind, confirms, rejections, passive "
+            "FROM templates ORDER BY (confirms + ? * passive) DESC", (PASSIVE_W,)
         ).fetchall()
     if not rows:
-        res["learned"] = {"used": [], "added": 0}
+        res["learned"] = {"used": [], "added": 0, "upgraded": []}
         return res
     existing = res.get("fields") or []
+    # 同字段若本来就有多个不同值（冲突），不借模板把冲突项自动拍板
+    _fcnt: Dict[str, int] = {}
+    for h in existing:
+        _fcnt[h["field"]] = _fcnt.get(h["field"], 0) + 1
     extra: List[Dict] = []
+    upgraded: List[Dict] = []
     used: List[int] = []
     for t in rows:
+        if not is_active(t["confirms"], t["passive"], t["rejections"]):
+            continue
         left, right, kind = t["left_ctx"] or "", t["right_ctx"] or "", t["kind"] or "text"
         if len(left) + len(right) < 2:
             continue
@@ -228,8 +295,23 @@ def apply_learned(org: str, text: str, res: Dict) -> Dict:
             if e <= s:
                 continue
             val = text[s:e]
-            # 与已有字段重叠的跳过（不抢规则/外贸字段的位置）
-            if any(not (e <= h["start"] or s >= h["end"]) for h in existing + extra):
+            if kind == "text" and val.strip().startswith(_LABEL_PREFIXES):
+                continue
+            # 与已有字段重叠的通常跳过（不抢规则/外贸字段的位置）；
+            # 但已升级为本企业自动模板的同一字段、且位置/值完全一致时，
+            # 把规则标「待核」的那条按本企业经验升级为「自动」（冲突字段除外）。
+            overlaps = [h for h in existing + extra if not (e <= h["start"] or s >= h["end"])]
+            if overlaps:
+                if is_promoted(t["confirms"], t["passive"], t["rejections"]):
+                    for h in overlaps:
+                        if (h.get("field") == t["field"] and h["start"] == s and h["end"] == e
+                                and h.get("status") == "review"
+                                and not str(h.get("rule_id") or "").startswith("learned:")
+                                and _fcnt.get(t["field"], 0) == 1):
+                            h["status"] = "auto"
+                            h["conf"] = max(float(h.get("conf") or 0), 0.93)
+                            upgraded.append({"field": h["field"], "value": h["value"],
+                                             "template_id": int(t["id"])})
                 continue
             raw_norm = re.sub(r"\s+", "", val)
             if kind == "amount":
@@ -240,23 +322,23 @@ def apply_learned(org: str, text: str, res: Dict) -> Dict:
                 norm = raw_norm
             if any(h["field"] == t["field"] and h["norm"] == norm for h in existing + extra):
                 continue
-            promote = int(t["confirms"]) >= 3
+            promote = is_promoted(t["confirms"], t["passive"], t["rejections"])
             extra.append({
                 "field": t["field"], "label": "学习·" + (t["label"] or t["field"]),
                 "value": val, "norm": norm, "start": s, "end": e,
                 "snippet": _rules._snippet(text, s, e),
                 "rule_id": "learned:tpl_%d" % int(t["id"]),
-                "conf": 0.93 if promote else 0.84,
+                "conf": (0.93 if int(t["confirms"]) >= 3 else 0.90) if promote else 0.84,
                 "status": "auto" if promote else "review",
             })
             found_any = True
         if found_any:
             used.append(int(t["id"]))
     if not extra:
-        res["learned"] = {"used": [], "added": 0}
+        res["learned"] = {"used": used, "added": 0, "upgraded": upgraded}
         return res
     res = _recompute(res, extra)
-    res["learned"] = {"used": used, "added": len(extra)}
+    res["learned"] = {"used": used, "added": len(extra), "upgraded": upgraded}
     return res
 
 

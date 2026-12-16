@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS templates (
     hits INTEGER DEFAULT 0,
     confirms INTEGER DEFAULT 0,
     rejections INTEGER DEFAULT 0,
+    passive INTEGER DEFAULT 0,
     sample TEXT DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -132,7 +133,7 @@ CREATE TABLE IF NOT EXISTS egress (
 
 # 隐式反馈权重：显式复核 1.0 / -1.0；点开原文对照、连续确认同一版式只是弱信号。
 EVENT_WEIGHTS = {"view_source": 0.4, "ignore": -0.2, "confirm_layout": 0.3,
-                 "confirm": 1.0, "correct": 1.0, "reject": -1.0}
+                 "accept_export": 0.5, "confirm": 1.0, "correct": 1.0, "reject": -1.0}
 
 
 def brain_dir() -> str:
@@ -165,6 +166,9 @@ def _conn(org: str) -> Iterator[sqlite3.Connection]:
             cols = {r[1] for r in c.execute("PRAGMA table_info(docs)").fetchall()}
             if "text" not in cols:
                 c.execute("ALTER TABLE docs ADD COLUMN text TEXT DEFAULT ''")
+            tcols = {r[1] for r in c.execute("PRAGMA table_info(templates)").fetchall()}
+            if "passive" not in tcols:
+                c.execute("ALTER TABLE templates ADD COLUMN passive INTEGER DEFAULT 0")
             c.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('org',?)", (org,))
             c.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('engine',?)", (ENGINE,))
             c.commit()
@@ -208,6 +212,17 @@ def extract_doc(org: str, text: str, title: str = "", filename: str = "",
                         break
                 if same is not None:
                     keep.add(int(same))
+                    # 模板升/降级后，同一份正文复跑时同步该派生字段的待核/自动状态
+                    if h["status"] == "auto":
+                        c.execute(
+                            "UPDATE extractions SET status='auto', conf=MAX(conf, ?) WHERE id=? "
+                            "AND status='review' AND (review_action IS NULL OR review_action='')",
+                            (float(h["conf"]), int(same)))
+                    elif h["status"] == "review":
+                        c.execute(
+                            "UPDATE extractions SET status='review', conf=MIN(conf, ?) WHERE id=? "
+                            "AND status='auto' AND (review_action IS NULL OR review_action='')",
+                            (float(h["conf"]), int(same)))
                     continue
                 c.execute(
                     "INSERT INTO extractions(doc_id,field,label,value,norm,start,end,snippet,"
@@ -351,6 +366,68 @@ def review(org: str, doc_id: int, extraction_id: int, action: str,
     out.update({"ok": True, "action": action, "sample_saved": True,
                 "note": "已作为本企业标注样本归档（仅存入本企业独立大脑库）"})
     return out
+
+
+def accept_doc(org: str, doc_id: int, by_tid: str = "", by_label: str = "") -> Dict:
+    """员工正常「采用」一份抽取结果（导出、复制、填入单证），不需要逐条标注。
+
+    采用即弱确认：仍是「待核」的学习模板字段，每被采用一次就给对应模板记一次
+    passive（权重 0.5；2 次显式 + 2 次采用，或 6 次采用，才升为自动）。
+    规则冲突字段只记事件、不因采用变成结论——有分歧的仍留给人工一眼裁决。
+    驳回/更正始终优先于采用。
+    """
+    now = _now()
+    touched: Dict[int, int] = {}
+    accepted = learned_pending = 0
+    with _conn(org) as c:
+        d = c.execute("SELECT id, sha256 FROM docs WHERE id=?", (int(doc_id),)).fetchone()
+        if not d:
+            return {"ok": False, "error": "没有这份文档（或不属于当前企业）"}
+        rows = c.execute(
+            "SELECT id, field, status, rule_id, review_action FROM extractions WHERE doc_id=?",
+            (int(doc_id),)).fetchall()
+        # 同一份抽取结果重复导出/采用不重复计分（防刷分，一个字段最多被动 +0.5）
+        seen = {int(x["extraction_id"]) for x in c.execute(
+            "SELECT extraction_id FROM events WHERE doc_id=? AND event='accept_export'",
+            (int(doc_id),)).fetchall()}
+        for r in rows:
+            if r["review_action"] == "reject":
+                continue
+            accepted += 1
+            if int(r["id"]) in seen:
+                continue
+            c.execute(
+                "INSERT INTO events(doc_id,extraction_id,event,field,layout,by_tid,by_label,ts)"
+                " VALUES(?,?,?,?,?,?,?,?)",
+                (int(doc_id), int(r["id"]), "accept_export", r["field"] or "",
+                 d["sha256"][:16], by_tid or "", by_label or "", now))
+            rid = r["rule_id"] or ""
+            if rid.startswith("learned:tpl_") and r["status"] == "review" and not r["review_action"]:
+                try:
+                    tid = int(rid.split("_")[-1])
+                except ValueError:
+                    continue
+                touched[tid] = touched.get(tid, 0) + 1
+                learned_pending += 1
+        promoted: List[Dict] = []
+        for tid, n in touched.items():
+            c.execute("UPDATE templates SET passive=passive+?, updated_at=? WHERE id=?", (n, now, tid))
+            t = c.execute("SELECT id, field, label, confirms, rejections, passive FROM templates"
+                          " WHERE id=?", (tid,)).fetchone()
+            if t and learn.is_promoted(t["confirms"], t["passive"], t["rejections"]):
+                promoted.append({"template_id": tid, "field": t["field"],
+                                 "confirms": int(t["confirms"]), "passive": int(t["passive"])})
+                c.execute(
+                    "UPDATE extractions SET status='auto', conf=MAX(conf, 0.9) "
+                    "WHERE doc_id=? AND rule_id=? AND status='review' "
+                    "AND (review_action IS NULL OR review_action='')",
+                    (int(doc_id), "learned:tpl_%d" % tid))
+        c.commit()
+    return {"ok": True, "doc_id": int(doc_id), "accepted": accepted,
+            "learned_pending": learned_pending,
+            "templates_touched": [{"template_id": k, "count": v} for k, v in touched.items()],
+            "promoted": promoted,
+            "note": "已按「采用」记入本企业学习池（弱确认 0.5，不替代显式复核，不会把冲突字段变成结论）"}
 
 
 def summary(org: str) -> Dict:

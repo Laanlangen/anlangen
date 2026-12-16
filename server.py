@@ -1009,6 +1009,30 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             self._json(got, 200 if got.get("ok") else 400)
             return
+        if path == "/api/brain/accept":
+            # 零标注学习：员工整体「采用」一份结果（导出/复制/入单证）即弱确认，不要求逐条标注
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            try:
+                did = int(body.get("doc_id"))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "error": "需要 doc_id"}, 400)
+                return
+            got = brain.accept_doc(_brain_org(ident), did, by_tid=ident["tid"],
+                                   by_label=ident.get("label") or "")
+            try:
+                if got.get("ok"):
+                    store._ledger_append(ident["tid"], "brain.accept",
+                                         ident.get("label") or ident["tid"],
+                                         path="/api/brain/accept",
+                                         detail="doc=%d accepted=%d promoted=%d" % (
+                                             did, got.get("accepted", 0), len(got.get("promoted") or [])))
+            except Exception:
+                pass
+            self._json(got, 200 if got.get("ok") else 400)
+            return
         if path == "/api/brain/event":
             # 隐式反馈：点开原文对照 / 忽略字段 / 同一版式再次确认（弱信号，仅入本地学习池）
             ident = _auth(self, qs)

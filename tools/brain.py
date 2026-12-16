@@ -169,7 +169,11 @@ def main() -> int:
     p.add_argument("--org", required=True)
     p.add_argument("--limit", type=int, default=15)
 
-    p = sub.add_parser("event", help="一期：记隐式反馈（view_source/ignore/confirm_layout）")
+    p = sub.add_parser("accept", help="零标注学习：整体采用一份抽取结果（导出/入单证即弱确认）")
+    p.add_argument("doc_id", type=int)
+    p.add_argument("--org", required=True)
+    p.add_argument("--by", default="cli")
+    p = sub.add_parser("event", help="一期：记隐式反馈（view_source/ignore/confirm_layout/accept_export）")
     p.add_argument("doc_id", type=int)
     p.add_argument("event")
     p.add_argument("--org", required=True)
@@ -253,6 +257,8 @@ def main() -> int:
         if a.field:
             return _out(model.calibration_report(a.org, a.field))
         return _out(model.accuracy_report(a.org))
+    if a.cmd == "accept":
+        return _out(bstore.accept_doc(a.org, a.doc_id, by_label=a.by))
     if a.cmd == "signals":
         return _out(bstore.learning_signals(a.org, a.doc_id))
     if a.cmd == "suggest":

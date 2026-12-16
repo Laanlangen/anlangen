@@ -111,6 +111,55 @@ class TestPhase2Learn(_BrainBase):
         self.assertTrue(any(x["confirms"] >= 2 for x in lex2["templates"]))
 
 
+    def test_zero_annotation_passive_accept_promotes(self):
+        org = "ORG-PASSIVE-1"
+        d1 = store.extract_doc(org, self.A, title="采购公告A")
+        learn.teach(org, d1["id"], "warranty", "质保期", value="验收合格后24个月")
+        # 员工不逐条标注，只是每次「整单采用」新文件
+        for i in range(4):
+            txt = ("采购公告\n项目编号：ZX-2026-%03d\n质保期：交付后%d个月\n"
+                   "联系人：李四 电话 13900139000\n预算金额：88万元\n日期：2026年01月05日\n" % (100 + i, 10 + i))
+            di = store.extract_doc(org, txt, title="B%d" % i)
+            wf = [f for f in di["fields"] if f["field"] == "warranty"][0]
+            self.assertEqual(wf["status"], "review")
+            self.assertEqual(wf["conf"], 0.84)
+            acc = store.accept_doc(org, di["id"], by_label="员工")
+            self.assertTrue(acc["ok"])
+            self.assertGreaterEqual(acc["accepted"], 1)
+            self.assertGreaterEqual(acc["learned_pending"], 1)
+        w = [x for x in learn.lexicon(org)["templates"] if x["field"] == "warranty"][0]
+        self.assertEqual(w["confirms"], 1)
+        self.assertEqual(w["passive"], 4)
+        self.assertGreaterEqual(w["effective"], 3.0)
+        self.assertTrue(w["promoted"])
+        # 下一次同版式直接自动，无需人再点任何东西
+        dnext = store.extract_doc(org, self.B.replace("交付后12个月", "交付后18个月"), title="B-next")
+        w2 = [f for f in dnext["fields"] if f["field"] == "warranty"][0]
+        self.assertEqual(w2["status"], "auto")
+        self.assertEqual(w2["value"], "交付后18个月")
+
+    def test_correct_retrains_new_value_and_demotes_wrong_template(self):
+        org = "ORG-CORRECT-1"
+        d1 = store.extract_doc(org, self.A, title="采购公告A")
+        learn.teach(org, d1["id"], "warranty", "质保期", value="验收合格后24个月")
+        dB = store.extract_doc(org, self.B, title="采购公告B")
+        w = [f for f in dB["fields"] if f["field"] == "warranty" and f["rule_id"].startswith("learned:tpl_")][0]
+        self.assertEqual(w["status"], "review")
+        rv = store.review(org, dB["id"], w["id"], "correct", value="12个月", by_label="王工")
+        self.assertTrue(rv["ok"])
+        lex = [x for x in learn.lexicon(org)["templates"] if x["field"] == "warranty"]
+        # 新锚点按更正后的真实位置归纳（左锚点=质保期：交付后），错模板被记否决并停用
+        self.assertTrue(any(x["sample"] == "12个月" and x["confirms"] >= 1 for x in lex))
+        self.assertTrue(any(x["passive"] == 0 and x["confirms"] <= x["rejections"] for x in lex))
+        # 下一份同措辞文件：错模板不再命中，新模板命中「18个月」
+        txt = self.B.replace("交付后12个月", "交付后18个月")
+        dC = store.extract_doc(org, txt, title="C")
+        vals = [f for f in dC["fields"] if f["field"] == "warranty"]
+        self.assertTrue(vals)
+        self.assertEqual(vals[0]["value"], "18个月")
+        self.assertEqual(vals[0]["status"], "review")
+
+
 class TestPhase3Model(_BrainBase):
     def test_suggest_merges_foreign_trade_terms(self):
         org = "ORG-SUG-1"
