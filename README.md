@@ -606,7 +606,7 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 - 硬闸：环境变量 `ANLANGEN_AIRGAP=1` 时蓝区直接禁用（`blocked:"airgap"`），台账 0 条；`GET /api/brain/egress` 出站台账 + `prev_hash→hash` 链校验 + `proof` 零外发证明（篡改可检出）；
 - 模型通道：默认走 `llm.chat`（OpenAI 兼容 / Ollama，需配 `ANLANGEN_LLM_KEY` 或自托管），也可注入自定义 callable；未配置时拒绝外发、不记假记录。
 - 填 Key 只从环境变量或 Windows 用户级环境变量读取（**不落盘、不进仓库、不进聊天记录**；Windows 下服务进程无需重启即可读到用户级设置）。别把 Key 直接发在聊天里；若已暴露，去平台控制台轮换。
-- DeepSeek 默认模型已更新为 `deepseek-flash`（旧 `deepseek-chat/ reasoner` 已于 2026-07-24 下线）；BYOK 通过 `X-LLM-Key`/`X-LLM-Provider`/`X-LLM-Model` 请求头临时覆盖，不落盘。员工无需各自持 Key：企业服务端配一把共享 Key + 企业令牌逐次授权即可；想自己付费的员工再走 BYOK。
+- DeepSeek 默认模型已更新为 `deepseek-flash`（旧 `deepseek-chat/ reasoner` 已于 2026-07-24 下线）；蓝区调用默认带 `thinking:{type:"disabled"}`（不产推理 token、省费且避免思考占满 max_tokens 导致空正文），需要深度思考可设 `ANLANGEN_LLM_THINKING=1`；`chat/chat_ex` 默认 `max_tokens=1500`；BYOK 通过 `X-LLM-Key`/`X-LLM-Provider`/`X-LLM-Model` 请求头临时覆盖，不落盘。员工无需各自持 Key：企业服务端配一把共享 Key + 企业令牌逐次授权即可；想自己付费的员工再走 BYOK。
 - 真实模型端到端实测脚本：`tools/brain_e2e.py --file examples/trade/sec_lc_keyuan_2011.txt --purpose "信用证要素中文摘要" --show-result`（Key 只读环境变量；输出耗时、token 用量、按官方刊例估算的费用、外发台账哈希）；本地 Ollama 或带免费额度的服务商可 0 成本跑通。
 - 综合实跑脚本：`tools/brain_full_run.py --report ../demo/四期综合实跑记录.md`——6 份真实公开单证（信用证/出口合同/进口招标/政采/海关/上市公司公告）走完一至四期 + 蓝区；未配 `ANLANGEN_LLM_KEY` 时自动起本机模拟端点（不联网不计费）并在输出标注。
 

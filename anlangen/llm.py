@@ -287,7 +287,7 @@ def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
         return None
 
 
-def chat_ex(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int = 700,
+def chat_ex(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int = 1500,
             override: Optional[Dict[str, str]] = None) -> Dict[str, object]:
     """蓝区通用补全（带耗时、token 用量、模型名，供实测与成本核算）。
 
@@ -307,6 +307,11 @@ def chat_ex(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: in
         "max_tokens": max_tokens,
         "stream": False,
     }
+    # DeepSeek V4.1 Flash 默认先产 reasoning_content，且思考 token 计入 max_tokens；
+    # 脱敏摘要这类任务不需要长思考，关掉可省 token/耗时并避免思考占满预算后正文为空。
+    # 需要深度思考时设 ANLANGEN_LLM_THINKING=1。
+    if c["provider"] == "deepseek" and not _env_var("ANLANGEN_LLM_THINKING"):
+        payload["thinking"] = {"type": "disabled"}
     headers = {"Content-Type": "application/json", "Authorization": "Bearer " + c["key"]}
     t0 = time.time()
     try:
@@ -331,7 +336,7 @@ def chat_ex(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: in
                 "model": c["model"], "elapsed_ms": int((time.time() - t0) * 1000), "usage": {}}
 
 
-def chat(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int = 700,
+def chat(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int = 1500,
          override: Optional[Dict[str, str]] = None) -> Optional[str]:
     """蓝区通用补全：只应接收**已脱敏**文本；无 key/失败返回 None（不冒充模型输出）。"""
     r = chat_ex(prompt, system=system, timeout=timeout, max_tokens=max_tokens, override=override)

@@ -101,11 +101,12 @@ class LlmPriorityTest(unittest.TestCase):
         self.assertTrue(got, "兜底可以少，但不能是空词表")
 
     def test_no_key_never_calls_network(self):
-        os.environ.pop("ANLANGEN_LLM_KEY", None)
-        self.assertFalse(llm.available())
-        with mock.patch.object(llm, "_post") as post:
-            self.assertIsNone(llm.expand_keywords("考研"))
-        post.assert_not_called()
+        # 显式置空 = 模拟本进程禁用 Key（会盖过 Windows 注册表里的用户级设置）
+        with mock.patch.dict(os.environ, {"ANLANGEN_LLM_KEY": ""}):
+            self.assertFalse(llm.available())
+            with mock.patch.object(llm, "_post") as post:
+                self.assertIsNone(llm.expand_keywords("考研"))
+            post.assert_not_called()
 
     def test_garbage_reply_degrades_instead_of_crashing(self):
         with mock.patch.object(llm, "_post",

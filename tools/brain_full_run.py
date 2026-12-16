@@ -319,7 +319,7 @@ def main() -> int:
             system=("你是外贸单证助手。输入已脱敏，占位符如 <ORG_1>、<AMOUNT_1>、<DATE_1> 代表敏感值；"
                     "必须原样保留占位符，不要猜测或还原。请输出：1) 一句话摘要；2) 5–10 条要素清单；"
                     "3) 风险/待办提示。"),
-            timeout=45, max_tokens=700)
+            timeout=45, max_tokens=1500)
         caller.last = r
         return r.get("text") if r.get("ok") else None
     caller.last = {}
