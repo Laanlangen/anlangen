@@ -18,6 +18,7 @@ from typing import Dict, Iterator, List, Optional
 
 from .rules import ENGINE
 from . import trade
+from . import learn
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _LOCK = threading.Lock()
@@ -77,6 +78,56 @@ CREATE TABLE IF NOT EXISTS events (
     ts TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_events_doc ON events(doc_id);
+CREATE TABLE IF NOT EXISTS layouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fp TEXT NOT NULL,
+    skeleton TEXT NOT NULL,
+    title TEXT DEFAULT '',
+    docs INTEGER DEFAULT 1,
+    created_at TEXT NOT NULL,
+    seen_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    field TEXT NOT NULL,
+    label TEXT DEFAULT '',
+    left_ctx TEXT NOT NULL,
+    right_ctx TEXT NOT NULL,
+    kind TEXT DEFAULT 'text',
+    hits INTEGER DEFAULT 0,
+    confirms INTEGER DEFAULT 0,
+    rejections INTEGER DEFAULT 0,
+    sample TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(field, left_ctx, right_ctx)
+);
+CREATE TABLE IF NOT EXISTS kv (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blue_sessions (
+    id TEXT PRIMARY KEY,
+    masked TEXT NOT NULL,
+    map_json TEXT NOT NULL,
+    purpose TEXT DEFAULT '',
+    status TEXT DEFAULT 'preview',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS egress (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    prev_hash TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    purpose TEXT DEFAULT '',
+    session_id TEXT DEFAULT '',
+    channel TEXT DEFAULT 'blue',
+    target TEXT DEFAULT '',
+    masked_sha TEXT NOT NULL,
+    chars INTEGER DEFAULT 0,
+    placeholders INTEGER DEFAULT 0,
+    by_who TEXT DEFAULT '',
+    ts TEXT NOT NULL
+);
 """
 
 # 隐式反馈权重：显式复核 1.0 / -1.0；点开原文对照、连续确认同一版式只是弱信号。
@@ -132,6 +183,7 @@ def extract_doc(org: str, text: str, title: str = "", filename: str = "",
     text = text or ""
     sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
     res = trade.extract(text)
+    res = learn.apply_learned(org, text, res)
     with _conn(org) as c:
         old = c.execute("SELECT id, title, filename, chars, created_at FROM docs WHERE sha256=?",
                         (sha,)).fetchone()
@@ -152,9 +204,17 @@ def extract_doc(org: str, text: str, title: str = "", filename: str = "",
                     (doc_id, h["field"], h["label"], h["value"], h["norm"],
                      h["start"], h["end"], h["snippet"], h["rule_id"], h["conf"], h["status"]))
             c.commit()
+    layout_info = None
+    if not reused:
+        try:
+            layout_info = learn.observe_layout(org, doc_id, text, title or "")
+        except Exception:
+            layout_info = None
     got = get_doc(org, doc_id)
     got.update({"ok": True, "engine": res["engine"], "uses_llm": False, "egress": "none",
-                "sha256": sha, "reused": reused})
+                "sha256": sha, "reused": reused,
+                "learned": res.get("learned") or {"used": [], "added": 0},
+                "layout": layout_info or {}})
     return got
 
 
@@ -252,6 +312,12 @@ def review(org: str, doc_id: int, extraction_id: int, action: str,
                    x["value"], after, x["rule_id"], by_tid or "", by_label or "", now))
         c.commit()
         row = c.execute("SELECT * FROM extractions WHERE id=?", (int(extraction_id),)).fetchone()
+        before_row = _row(x)
+    try:
+        learn.learn_from_review(org, int(doc_id), before_row, action,
+                                after if action == "correct" else (after or x["value"]))
+    except Exception:
+        pass
     out = _row(row)
     out["status"] = _review_status(out)
     out.update({"ok": True, "action": action, "sample_saved": True,

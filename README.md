@@ -570,7 +570,7 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 
 ---
 
-## 企业规则大脑（一期，`anlangen/brain/`）
+## 企业规则大脑（一至四期 + 蓝区，`anlangen/brain/`）
 
 不做"通才模型"：给每家企业一个**独立、本地、带原文偏移、越用越准**的规则大脑。
 一期只做确定性层，不联网、不调大模型、不生成改写：
@@ -588,8 +588,24 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 - 真实夹具：`examples/real/`（海关总署公告、上交所上市公司公告、政府采购招标公告，均带公开 URL）；`examples/trade/` 是**真实外贸单证**：SEC 备案的真实 SWIFT MT700 信用证、广东松发陶瓷 6 艘 VLCC 出口合同公告、吉林大学允许进口设备招标公告（均带公开 URL / sha256 / 解析文本）。
 - 外贸字段族 `anlangen/brain/trade.py`：信用证（号/开证日/效期/金额/浮动/分批/转运/装运港/目的港/最迟装运日/45A 货物/46A 单据清单/47A 溢短装·不符点费·UCP 600/71B 费用/48 交单期）、出口合同（标的/金额/支付货币/交期/争议解决）、进口招标（进口产品/合同履行期限）。`store.extract_doc` 已合并 `rules + trade`；英文术语候选 `suggest_terms_en`、中文种子词表 `suggest_terms_cn`。
 
+### 二期：版式记忆 + 词典/锚点自动归纳（`learn.py`）
+- 版式记忆：正文归一化骨架（数字→#、小写、按行），新文档与同企业已有版式比相似度（difflib），命中则标注 `layout.matched/seen/similarity`；
+- 锚点模板：人工确认/更正（`review`）或**高亮一段+命名**（`POST /api/brain/teach`）→ 自动归纳「左 10 字 + 值类型 + 右 10 字」模板。下次同句式出现直接抽成 `learned:tpl_<id>`（默认待核；同模板确认满 3 次升级自动通过）；被否决（`reject_field`）即停用；`GET /api/brain/lexicon` 可查全部模板。
+
+### 三期：分类器 + 关键句打分 + 校准（`model.py`）
+- 文档类型：字符 2–3 gram 多项式朴素贝叶斯（`POST /api/brain/classify/train` 标注即学，`POST /api/brain/classify` 预测）；未训练时退回外贸先验规则并如实标 `source:"prior"`；
+- 关键句：位置/数字/日期/金额/义务词/当事方 11 个特征 + 逻辑回归；`POST /api/brain/sentences` 返回带偏移的 top 句；`POST /api/brain/sentence_feedback` 标重要/不重要，满 5 条自动 SGD 微调（向先验做 L2 约束，权重可查）；
+- 校准：`GET /api/brain/calibration` 只用本企业复核记录算逐字段「置信分档→实际通过率」，n≥2 且通过率≥98% 才给出建议自动阈值，否则 `null`（暂不放权）。
+
+### 四期：红蓝双通道 + 脱敏 + airgap + 出站哈希链（`blue.py`）
+- 红区默认本地：`uses_llm:false`、`egress:0`；
+- 脱敏：本地把公司/人名/电话/邮箱/账号/证件号/金额替换为一致占位符（`<ORG_1>` 等），映射表只留本企业库；
+- 蓝区三步：`POST /api/brain/blue/preview` 生成脱敏预览（不外发）→ 用户看过带 `consent:true` 调 `POST /api/brain/blue/send` → 只发占位符文本，回包本地回填；`send` 拒绝重复外发，映射不回传；
+- 硬闸：环境变量 `ANLANGEN_AIRGAP=1` 时蓝区直接禁用（`blocked:"airgap"`），台账 0 条；`GET /api/brain/egress` 出站台账 + `prev_hash→hash` 链校验 + `proof` 零外发证明（篡改可检出）；
+- 模型通道：默认走 `llm.chat`（OpenAI 兼容 / Ollama，需配 `ANLANGEN_LLM_KEY` 或自托管），也可注入自定义 callable；未配置时拒绝外发、不记假记录。
+
 ```bash
-python -m unittest tests.test_brain -v
+python -m unittest tests.test_brain tests.test_trade tests.test_brain_phases -v
 python tools/brain.py extract examples/real/ccgp_t20251120_25734773.html
 # 入库 → 复核（存企业大脑样本）
 python tools/brain.py extract examples/real/customs_2025_58.pdf --org ACME --save

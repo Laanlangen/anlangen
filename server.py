@@ -27,7 +27,7 @@ from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
 from anlangen import llm, vision, impact, identity, docparse
-from anlangen.brain import store as brain
+from anlangen.brain import store as brain, learn as brain_learn, model as brain_model, blue as brain_blue
 
 # 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
 PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8766))
@@ -297,6 +297,16 @@ def _owner_ok(req, qs) -> Optional[dict]:
     return ident if ident and ident.get("role") == "owner" else None
 
 
+def _brain_text(org: str, did) -> str:
+    """取本企业文档正文（get_doc 不回正文，这里单独读；按 org 隔离）。"""
+    try:
+        with brain._conn(org) as c:
+            r = c.execute("SELECT text FROM docs WHERE id=?", (int(did),)).fetchone()
+        return (r["text"] if r else "") or ""
+    except Exception:
+        return ""
+
+
 def _brain_org(ident: dict) -> str:
     """企业大脑归属：令牌上的 org；没填就按令牌身份单独隔离，绝不落到公共桶。"""
     return (ident.get("org") or "").strip() or ("personal:" + (ident.get("tid") or ""))
@@ -542,6 +552,61 @@ class Handler(BaseHTTPRequestHandler):
             got = brain.suggest_for_doc(_brain_org(ident), did,
                                         int((qs.get("limit") or ["15"])[0]))
             self._json(got, 200 if got.get("ok") else 404)
+            return
+        if path == "/api/brain/lexicon":
+            # 二期：本企业自己长出来的词典/锚点模板（只属于本企业）
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            self._json({"ok": True, "lexicon": brain_learn.lexicon(org, int((qs.get("limit") or ["50"])[0])),
+                        "layouts": brain_learn.layouts(org, int((qs.get("layouts") or ["20"])[0]))})
+            return
+        if path == "/api/brain/calibration":
+            # 三期：按字段的置信校准表 + 建议自动阈值（只用本企业复核记录）
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            field = (qs.get("field") or [""])[0]
+            if field:
+                self._json(brain_model.calibration_report(org, field))
+            else:
+                self._json(brain_model.accuracy_report(org))
+            return
+        if path == "/api/brain/egress":
+            # 四期：出站台账 + 哈希链校验（红区为 0 条）
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            self._json({"ok": True, "report": brain_blue.egress_report(org),
+                        "proof": brain_blue.zero_egress_proof(org),
+                        "status": brain_blue.status()})
+            return
+        if path == "/api/brain/blue/status":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            self._json(brain_blue.status())
+            return
+        if path == "/api/brain/blue/session":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            sid = (qs.get("id") or [""])[0]
+            with brain._conn(_brain_org(ident)) as c:
+                r = c.execute("SELECT id, purpose, status, created_at, masked FROM blue_sessions WHERE id=?",
+                              (sid,)).fetchone()
+            if not r:
+                self._json({"ok": False, "error": "没有这个会话"}, 404)
+            else:
+                self._json({"ok": True, **brain._row(r)})
             return
         if path == "/api/enterprise/overview":
             # 企业版数据台是付费面，一律要令牌；不给游客看半张表
@@ -949,6 +1014,114 @@ class Handler(BaseHTTPRequestHandler):
                 extraction_id=int(body.get("id") or body.get("extraction_id") or 0),
                 field=str(body.get("field") or ""), layout=str(body.get("layout") or ""),
                 by_tid=ident["tid"], by_label=ident.get("label") or "")
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/brain/teach":
+            # 二期：人高亮一段 + 命名 -> 机器归纳锚点，下一次同类文件自动抽
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            try:
+                did = int(body.get("doc_id"))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "error": "需要 doc_id"}, 400)
+                return
+            got = brain_learn.teach(_brain_org(ident), did, str(body.get("field") or ""),
+                                    str(body.get("label") or ""), str(body.get("value") or ""),
+                                    start=body.get("start"), end=body.get("end"))
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/brain/sentences":
+            # 三期：关键句打分（先验/已学权重），带原文偏移
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            text = body.get("text") or ""
+            if not text and body.get("doc_id") is not None:
+                text = _brain_text(org, body.get("doc_id"))
+            if not str(text).strip():
+                self._json({"ok": False, "error": "需要 text 或 doc_id"}, 400)
+                return
+            self._json(brain_model.key_sentences(org, str(text), int(body.get("top") or 5)))
+            return
+        if path == "/api/brain/sentence_feedback":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            try:
+                did, idx = int(body.get("doc_id")), int(body.get("idx"))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "error": "需要 doc_id 与 idx"}, 400)
+                return
+            got = brain_model.feedback_sentence(_brain_org(ident), did, idx,
+                                                int(body.get("label") or 0),
+                                                by_tid=ident["tid"],
+                                                by_label=ident.get("label") or "")
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/brain/classify/train":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            text = str(body.get("text") or "")
+            if not text and body.get("doc_id") is not None:
+                text = _brain_text(org, body.get("doc_id"))
+            got = brain_model.train_classifier(org, text, str(body.get("label") or ""))
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/brain/classify":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            text = str(body.get("text") or "")
+            if not text and body.get("doc_id") is not None:
+                text = _brain_text(org, body.get("doc_id"))
+            if not text.strip():
+                self._json({"ok": False, "error": "需要 text 或 doc_id"}, 400)
+                return
+            self._json(brain_model.predict_classifier(org, text))
+            return
+        if path == "/api/brain/blue/preview":
+            # 四期：只做本地脱敏预览，不外发、不记外发台账
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            text = str(body.get("text") or "")
+            if not text.strip():
+                self._json({"ok": False, "error": "需要 text"}, 400)
+                return
+            got = brain_blue.preview(_brain_org(ident), text, str(body.get("purpose") or ""))
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/brain/blue/send":
+            # 四期：必须逐次授权；airgap 硬拒绝；只发脱敏文本，回填在本地
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            sid = str(body.get("session_id") or "")
+            consent = body.get("consent") is True
+            got = brain_blue.send(_brain_org(ident), sid, consent=consent,
+                                  purpose=str(body.get("purpose") or ""),
+                                  by_who=ident.get("label") or ident["tid"])
+            try:
+                if got.get("ok"):
+                    store._ledger_append(ident["tid"], "brain.blue_send",
+                                         ident.get("label") or ident["tid"],
+                                         path="/api/brain/blue/send",
+                                         detail="session=%s egress_hash=%s" % (
+                                             sid, (got.get("egress") or {}).get("hash", "")))
+            except Exception:
+                pass
             self._json(got, 200 if got.get("ok") else 400)
             return
         if path == "/api/group/create":

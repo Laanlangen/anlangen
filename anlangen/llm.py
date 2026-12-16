@@ -246,6 +246,37 @@ def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
         return None
 
 
+def chat(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int = 700,
+         override: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """蓝区通用补全：只应接收**已脱敏**文本；无 key/失败返回 None（不冒充模型输出）。"""
+    c = _cfg_with(override)
+    if not c["key"]:
+        return None
+    payload = {
+        "model": c["model"],
+        "messages": [
+            {"role": "system", "content": system or "你是外贸单证与本地化助手。只基于给定内容回答，不要编造。"},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.2,
+        "max_tokens": max_tokens,
+        "stream": False,
+    }
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + c["key"]}
+    try:
+        resp = _post(c["base"] + "/chat/completions", payload, headers, timeout)
+        msg = (resp.get("choices") or [{}])[0].get("message", {}) or {}
+        text = msg.get("content")
+        return str(text).strip() if text else None
+    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError,
+            ValueError, json.JSONDecodeError) as e:
+        _warn("蓝区补全失败：%r" % (e,))
+        return None
+    except Exception as e:
+        _warn("蓝区补全内部异常（非网络）：%r" % (e,))
+        return None
+
+
 def make_callable(template_name: str = "", branch: Optional[Dict[str, object]] = None):
     """给 KeywordBorrow 注入用：返回一个 意图->词表 的函数；无 key 时返回 None。"""
     if not available():
