@@ -12,11 +12,12 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 from . import probe as probe_mod
-from . import discovery, extract, timefilter, distill, report, profile as profile_mod
+from . import discovery, extract, timefilter, distill, report, profile as profile_mod, render as render_mod
 from .config import TIME_WINDOWS, REPORT_FILE
 from .models import Source, Template, Intel, Article, Profile
 from .store import Store
@@ -55,6 +56,7 @@ class Engine:
     # ---------- 信源管理 ----------
     def add_source(self, source: Source, do_probe: bool = True) -> Dict:
         # 内置演示页：无论是否离线模式都按 offline 处理（无网络也能添加）
+        note = ""
         try:
             from .demo_data import DEMO_PAGES
             is_demo = source.url in DEMO_PAGES
@@ -73,15 +75,27 @@ class Engine:
         elif do_probe:
             info = probe_mod.probe(source.url)
             source.orientation = info.get("orientation", "auto")
-            source.enabled = info.get("ok", True) and source.orientation not in ("render", "login")
+            ok = info.get("ok", True)
+            if source.orientation == "render":
+                # 渲染层：本机有 Chrome/Edge/Chromium 且未关闭，就能收；否则如实标「需浏览器渲染」
+                source.enabled = ok and render_mod.available()
+                note = "" if source.enabled else "渲染层不可用：未检测到本机 Chrome/Edge/Chromium（可设 ANLANGEN_BROWSER）"
+            elif source.orientation == "login":
+                source.enabled = False
+                note = "需登录，不自动抓取"
+            else:
+                source.enabled = ok
         else:
             info = {"orientation": source.orientation, "ok": True}
+            if source.orientation == "render" and not render_mod.available():
+                source.enabled = False
+                note = "渲染层不可用：未检测到本机 Chrome/Edge/Chromium"
         self.store.put_source(source, self.owner)
         self.store.audit({"event": "add_source", "url": source.url,
                           "orientation": source.orientation, "evidence": info.get("evidence", "")})
         return {"url": source.url, "orientation": source.orientation,
                 "evidence": info.get("evidence", ""),
-                "note": "需专业扩展层" if source.orientation in ("render", "login") else "",
+                "note": note,
                 "ok": info.get("ok", False)}
 
     def probe_only(self, url: str) -> Dict:
@@ -229,8 +243,31 @@ class Engine:
         if not cp.allowed:
             return None
 
-        # render/login 朝向：核心层不抓，标记跳过
-        if src.orientation in ("render", "login"):
+        # 渲染层（可选）：公开页 JS 渲染后取 DOM；无浏览器/关闭时如实跳过
+        if src.orientation == "render":
+            rr = render_mod.render_html(src.url)
+            self.store.audit({"event": "render", "url": src.url,
+                              "ok": bool(rr.get("ok")), "backend": rr.get("backend", ""),
+                              "bytes": rr.get("bytes", 0), "reason": rr.get("reason", "")})
+            if not rr.get("ok"):
+                return None
+            body = rr.get("html", "")
+            h = hashlib.sha256(body.encode("utf-8", "ignore")).hexdigest()
+            if src.content_hash and src.content_hash == h:
+                self.store.audit({"event": "render_unchanged", "url": src.url})
+                return None
+            src.content_hash = h
+            src.last_modified = datetime.now(timezone.utc).isoformat()
+            self.store.put_source(src, self.owner)
+            art = extract.extract(body, src.url, {"Content-Type": "text/html; charset=utf-8"},
+                                  datetime.now(timezone.utc).isoformat(), kws)
+            intel, trusted, reason = distill.distill(art, src, template, kws, days)
+            if intel.score < 0.15 and not intel.highlights:
+                return None
+            return intel, src
+
+        # login 朝向：不绕登录，标记跳过
+        if src.orientation == "login":
             self.store.audit({"event": "skip_pro_only", "url": src.url,
                               "orientation": src.orientation})
             return None

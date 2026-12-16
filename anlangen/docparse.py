@@ -21,8 +21,9 @@ _NS_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _NS_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 
 PLAIN = ("txt", "md", "markdown")
+IMAGES = ("png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp")
 SUPPORTED = ("txt", "md", "markdown", "html", "htm", "csv", "json", "srt", "vtt",
-             "docx", "pptx", "xlsx", "pdf")
+             "docx", "pptx", "xlsx", "pdf") + IMAGES
 MAX_BYTES = 8 * 1024 * 1024
 
 
@@ -179,9 +180,27 @@ def parse_bytes(name: str, data: bytes) -> Tuple[Optional[Dict], str]:
     base = (name or "未命名").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
     ext = base.rsplit(".", 1)[-1].lower() if "." in base else ""
     title = base[: -(len(ext) + 1)] if ext and base.lower().endswith("." + ext) else base
-    if ext == "pdf":
+    ocr_info: Optional[Dict] = None
+    if ext in IMAGES:
+        from . import ocr as ocr_mod
+        r = ocr_mod.ocr_image(data)
+        if not r.get("ok"):
+            return None, "图片 OCR 未成功：%s" % r.get("reason", "")
+        text = r.get("text", "")
+        ocr_info = {"backend": r.get("backend", ""), "chars": r.get("chars", len(text))}
+    elif ext == "pdf":
         text = _pdf_text(data) or ""
-        if not text:
+        if len(text.strip()) < 20:
+            from . import ocr as ocr_mod
+            r = ocr_mod.ocr_pdf(data)
+            if r.get("ok") and r.get("text", "").strip():
+                text = r["text"]
+                ocr_info = {"backend": r.get("backend", ""), "pages": r.get("pages", 0),
+                            "chars": r.get("chars", len(text))}
+            elif not text.strip():
+                return None, ("PDF 无可提取文字层，OCR 也未完成：%s"
+                              % r.get("reason", "未安装可选包 pdfplumber / pypdf"))
+        if not text.strip():
             return None, "PDF 需要可选包 pdfplumber 或 pypdf（未安装或扫描件无文字层）"
     elif ext in SUPPORTED:
         if ext == "docx":
@@ -228,5 +247,8 @@ def parse_bytes(name: str, data: bytes) -> Tuple[Optional[Dict], str]:
     text = (text or "").strip()
     if not text:
         return None, "正文为空"
-    return {"title": (title or base).strip()[:300], "text": text,
-            "source": base[:120]}, ""
+    out = {"title": (title or base).strip()[:300], "text": text,
+           "source": base[:120]}
+    if ocr_info:
+        out["ocr"] = ocr_info
+    return out, ""

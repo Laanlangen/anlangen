@@ -9,7 +9,7 @@ anlangen 走合规阶梯——这是产品设计，不是免责声明。
 | 1 | 官方 API / 开放数据 | ✅ 优先探测并采用 |
 | 2 | RSS / RSS-Bridge / sitemap | ✅ 支持 `rss` / `sitemap` 朝向 |
 | 3 | robots.txt（RFC 9309）+ 限速 + 错峰 | ✅ `compliance.py` + `scheduler.py` |
-| 4 | 真实浏览器渲染（真我模式） | 🔜 扩展层 roadmap，本仓库仅记录 `render` 朝向不抓 |
+| 4 | 真实浏览器渲染（`anlangen/render.py`） | ✅ 调用本机 Chrome/Edge/Chromium 无头渲染，仅对探测为 `render` 的公开页；不绕登录/验证码 |
 | 5 | 企业内部授权部署（密钥 + 审计） | 🔒 私有交付，公开仓库不含实现 |
 
 **明确不做**：伪造浏览器指纹、代理池轮换、绕过付费墙、绕过验证码、突破登录墙、蜜罐规避。

@@ -47,7 +47,7 @@ anlangen 走**合规阶梯**，从最推荐到最不推荐：
 1. 官方 API / 开放数据
 2. RSS / RSS-Bridge / sitemap
 3. `robots.txt`（RFC 9309）+ 限速 + 错峰
-4. 真实浏览器渲染（规划中的扩展层，本仓库暂未内置）
+4. 真实浏览器渲染（引擎内置 `anlangen/render.py`：调用本机已装 Chrome/Edge/Chromium 无头渲染，只跑探测为 `render` 的公开页，不碰需登录的站）
 5. 企业内部授权部署（密钥准入 + 审计，**私有交付**）
 
 **本项目默认不伪造指纹、不做代理池、不绕过付费墙、不绕过验证码。** 它面向公开、授权、礼貌的数据访问。使用者需自行遵守目标网站的服务条款与所在地区法规。详见 [合规说明](docs/COMPLIANCE.md)。
@@ -170,6 +170,22 @@ anlangen/
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+---
+
+## 渲染层与扫描件 OCR（可选能力，不装也能跑）
+
+**浏览器渲染层 `anlangen/render.py`**——不加 Playwright/Selenium 依赖，直接调用本机已装的 Chrome / Edge / Chromium（`--headless=new --dump-dom`）：
+- 探测为 `render` 的站点（首屏无正文、靠 JS 渲染）自动走渲染层；渲染后与上次内容哈希比对，没变不重复提炼；成功后写入审计 `event:"render"`。
+- 找不到浏览器时如实标「渲染层不可用」（`add_source` 返回 `note`），不假装抓到了；`ANLANGEN_BROWSER` 可指定浏览器路径，`ANLANGEN_RENDER=0` 可关闭，`ANLANGEN_RENDER_TIMEOUT` / `ANLANGEN_RENDER_BUDGET_MS` 调超时与等待预算。
+- `login` 朝向不归渲染层管（不绕登录）；渲染前仍过 `compliance` 合规检查。
+- 实测：本机 Edge 无头渲染 `https://example.com` 返回 1,994 字节 DOM。
+
+**扫描件 OCR `anlangen/ocr.py`**——图片（png/jpg/bmp/tif/webp）与无文字层 PDF 都能进文档解析（`docparse.parse_bytes`）：
+- 后端按优先级：RapidOCR（`pip install rapidocr_onnxruntime`，纯本地）→ Tesseract CLI（PATH 或 `ANLANGEN_TESSERACT`，语言 `ANLANGEN_OCR_LANG` 默认 `chi_sim+eng`）。
+- PDF 逐页光栅化需 `pypdfium2` + Pillow（上限 `ANLANGEN_OCR_MAX_PAGES`，默认 20 页）；有文字层的 PDF 仍走文字层，不触发 OCR。
+- 本机没有 OCR 后端时明确返回原因（不编正文）；解析结果附 `ocr:{backend,pages,chars}` 供核查。
+- 接入点：文档库上传、`tools/brain.py`、`tools/import_docs.py` 都经 `docparse.parse_bytes`，自动获得 OCR 能力。
 
 ---
 

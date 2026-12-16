@@ -63,7 +63,7 @@ data/demo_report.md
 1. 页面/站点存在 RSS 链接 → `rss`
 2. 存在 sitemap.xml 且含 `<lastmod>` → `sitemap`
 3. 静态 HTML，可条件请求 → `incremental`
-4. 强 JS 渲染或需登录 → `render` / `login`（**标记"需扩展层"，本版仅记录不抓**）
+4. 强 JS 渲染 → `render`（由 `render.py` 调本机浏览器无头渲染后抽取）；需登录 → `login`（不抓）
 
 ## 五、双层架构中的位置
 
