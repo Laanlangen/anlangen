@@ -152,20 +152,24 @@ def _append_egress(org: str, purpose: str, session_id: str, masked: str,
     return store._row(row)
 
 
-def _default_caller():
+def _default_caller(override: Optional[Dict[str, str]] = None):
     from anlangen import llm
-    if not llm.available():
+    if override:
+        if not llm._cfg_with(override).get("key"):
+            return None
+    elif not llm.available():
         return None
     system = ("你是外贸单证与本地化助手。请求内容已做脱敏，占位符如 <ORG_1>、<AMOUNT_1> 代表敏感值；"
               "请原样保留所有占位符、不要猜测或还原它们，只基于给定内容完成任务。")
 
     def call(masked: str) -> Optional[str]:
-        return llm.chat(masked, system=system)
+        return llm.chat(masked, system=system, override=override)
     return call
 
 
 def send(org: str, session_id: str, consent: bool = False, purpose: str = "",
-         by_who: str = "", caller: Optional[Callable[[str], Optional[str]]] = None) -> Dict:
+         by_who: str = "", caller: Optional[Callable[[str], Optional[str]]] = None,
+         override: Optional[Dict[str, str]] = None) -> Dict:
     """逐次授权后发蓝区。只发脱敏文本；原文映射留本地，回包后本地回填。"""
     if is_airgap():
         out = {"ok": False, "error": "airgap 已开启：蓝区禁用，拒绝外发",
@@ -182,9 +186,9 @@ def send(org: str, session_id: str, consent: bool = False, purpose: str = "",
     if r["status"] != "preview":
         return {"ok": False, "error": "这个会话已发送过，禁止重复外发；请重新 preview"}
     if caller is None:
-        caller = _default_caller()
+        caller = _default_caller(override)
         if caller is None:
-            return {"ok": False, "error": "蓝区模型不可用（未配置 ANLANGEN_LLM_KEY）；未外发",
+            return {"ok": False, "error": "蓝区模型不可用（未配置 ANLANGEN_LLM_KEY 且未带 BYOK Key）；未外发",
                     "blocked": "no_model"}
     mapping = json.loads(r["map_json"] or "{}")
     masked = r["masked"]

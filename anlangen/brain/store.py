@@ -190,6 +190,34 @@ def extract_doc(org: str, text: str, title: str = "", filename: str = "",
         if old:
             doc_id = old["id"]
             reused = True
+            # 复核/教学后模板会新增或停用：同正文复跑时刷新派生出的 learned 字段，
+            # 不重复建样本，也不动已有人工复核记录（命中同一条就保留原行）。
+            prev = c.execute(
+                "SELECT id, field, norm, start, end, rule_id FROM extractions "
+                "WHERE doc_id=? AND rule_id LIKE 'learned:%'", (doc_id,)).fetchall()
+            keep: set = set()
+            for h in res["fields"]:
+                if not str(h.get("rule_id") or "").startswith("learned:"):
+                    continue
+                same = None
+                for r in prev:
+                    if (r["id"] not in keep and r["field"] == h["field"]
+                            and r["norm"] == h["norm"] and r["start"] == h["start"]
+                            and r["end"] == h["end"] and r["rule_id"] == h["rule_id"]):
+                        same = r["id"]
+                        break
+                if same is not None:
+                    keep.add(int(same))
+                    continue
+                c.execute(
+                    "INSERT INTO extractions(doc_id,field,label,value,norm,start,end,snippet,"
+                    "rule_id,conf,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (doc_id, h["field"], h["label"], h["value"], h["norm"],
+                     h["start"], h["end"], h["snippet"], h["rule_id"], h["conf"], h["status"]))
+            stale = [int(r["id"]) for r in prev if int(r["id"]) not in keep]
+            for eid in stale:
+                c.execute("DELETE FROM extractions WHERE id=?", (eid,))
+            c.commit()
         else:
             cur = c.execute(
                 "INSERT INTO docs(sha256,title,filename,text,chars,created_at) "

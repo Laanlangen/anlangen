@@ -1110,9 +1110,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             sid = str(body.get("session_id") or "")
             consent = body.get("consent") is True
+            # 企业共享 Key 走环境变量；员工个人 Key 走 BYOK 请求头（不落盘、不共享）
+            byok = {"key": (self.headers.get("X-LLM-Key") or "").strip(),
+                    "provider": (self.headers.get("X-LLM-Provider") or "").strip(),
+                    "model": (self.headers.get("X-LLM-Model") or "").strip()}
             got = brain_blue.send(_brain_org(ident), sid, consent=consent,
                                   purpose=str(body.get("purpose") or ""),
-                                  by_who=ident.get("label") or ident["tid"])
+                                  by_who=ident.get("label") or ident["tid"],
+                                  override=byok if byok["key"] else None)
             try:
                 if got.get("ok"):
                     store._ledger_append(ident["tid"], "brain.blue_send",
