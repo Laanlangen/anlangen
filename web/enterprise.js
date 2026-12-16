@@ -816,6 +816,8 @@ $('#btnPrint').addEventListener('click', () => window.print());
 
 /* ---------------- 启动 ---------------- */
 (async function boot() {
+  const lb = document.getElementById('linkBrain');
+  if (lb && TOKEN) lb.href = '/brain?token=' + encodeURIComponent(TOKEN);
   applyMode(MODE, true);
   if (!TOKEN) { $('#gate').hidden = false; return; }
   await refresh(true);

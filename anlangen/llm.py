@@ -29,7 +29,7 @@ V2 文档里的「反客为主」不是"让大模型上网搜"，而是：
 ----------------------------
   ANLANGEN_LLM_KEY   必填，你的 API Key
   ANLANGEN_LLM_BASE  可选，默认 https://api.deepseek.com/v1
-  ANLANGEN_LLM_MODEL 可选，默认 deepseek-chat
+  ANLANGEN_LLM_MODEL 可选，默认 deepseek-flash
   ANLANGEN_LLM_PROVIDER 可选预设：deepseek | zhipu | dashscope | moonshot | ollama
 """
 
@@ -37,13 +37,15 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Dict, List, Optional
 
 PRESETS: Dict[str, Dict[str, str]] = {
-    "deepseek":  {"base": "https://api.deepseek.com/v1", "model": "deepseek-chat",
-                  "label": "DeepSeek（便宜、中文稳）"},
+    "deepseek":  {"base": "https://api.deepseek.com/v1", "model": "deepseek-flash",
+                  "label": "DeepSeek V4.1 Flash（便宜、快、中文稳）"},
     "dashscope": {"base": "https://dashscope.aliyuncs.com/compatible-mode/v1", "model": "qwen-turbo",
                   "label": "通义千问 / 阿里百炼（有免费额度）"},
     "moonshot":  {"base": "https://api.moonshot.cn/v1", "model": "moonshot-v1-8k",
@@ -92,6 +94,12 @@ def _post(url: str, payload: dict, headers: dict, timeout: float) -> dict:
     """POST 一个 JSON 并读回 JSON。只走标准库，换 base_url 就能换服务商。"""
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host in ("127.0.0.1", "localhost", "::1"):
+        # 本地 Ollama 不走系统代理，避免 HTTP_PROXY 把 127.0.0.1 请求劫走
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace"))
 
@@ -166,6 +174,7 @@ def status() -> Dict[str, object]:
 def _cfg_with(override: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     """在服务端配置的基础上，用调用方临时带来的 key/模型覆盖（BYOK：谁用谁付费）。"""
     c = _cfg()
+    env_base = (os.environ.get("ANLANGEN_LLM_BASE") or "").strip()
     if override:
         prov = (override.get("provider") or "").strip().lower()
         preset = PRESETS.get(prov, {})
@@ -175,7 +184,7 @@ def _cfg_with(override: Optional[Dict[str, str]] = None) -> Dict[str, str]:
             c["key"] = override["key"].strip()
         if override.get("base"):
             c["base"] = override["base"].strip().rstrip("/")
-        elif prov and preset.get("base"):
+        elif prov and preset.get("base") and not env_base:
             c["base"] = preset["base"]
         if override.get("model"):
             c["model"] = override["model"].strip()
@@ -246,12 +255,16 @@ def expand_keywords(intent: str, template_name: str = "", timeout: float = 20.0,
         return None
 
 
-def chat(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int = 700,
-         override: Optional[Dict[str, str]] = None) -> Optional[str]:
-    """蓝区通用补全：只应接收**已脱敏**文本；无 key/失败返回 None（不冒充模型输出）。"""
+def chat_ex(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int = 700,
+            override: Optional[Dict[str, str]] = None) -> Dict[str, object]:
+    """蓝区通用补全（带耗时、token 用量、模型名，供实测与成本核算）。
+
+    只应接收**已脱敏**文本；无 key/失败返回 ok=False，不冒充模型输出。
+    """
     c = _cfg_with(override)
     if not c["key"]:
-        return None
+        return {"ok": False, "error": "no_key", "provider": c["provider"],
+                "model": c["model"], "elapsed_ms": 0, "usage": {}}
     payload = {
         "model": c["model"],
         "messages": [
@@ -263,18 +276,34 @@ def chat(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int =
         "stream": False,
     }
     headers = {"Content-Type": "application/json", "Authorization": "Bearer " + c["key"]}
+    t0 = time.time()
     try:
         resp = _post(c["base"] + "/chat/completions", payload, headers, timeout)
+        elapsed = int((time.time() - t0) * 1000)
         msg = (resp.get("choices") or [{}])[0].get("message", {}) or {}
         text = msg.get("content")
-        return str(text).strip() if text else None
+        usage = resp.get("usage") or {}
+        if not text:
+            return {"ok": False, "error": "空返回（模型未给正文）", "provider": c["provider"],
+                    "model": c["model"], "elapsed_ms": elapsed, "usage": usage}
+        return {"ok": True, "text": str(text).strip(), "provider": c["provider"],
+                "model": c["model"], "elapsed_ms": elapsed, "usage": usage}
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, KeyError,
             ValueError, json.JSONDecodeError) as e:
         _warn("蓝区补全失败：%r" % (e,))
-        return None
+        return {"ok": False, "error": "调用失败：%s" % (e,), "provider": c["provider"],
+                "model": c["model"], "elapsed_ms": int((time.time() - t0) * 1000), "usage": {}}
     except Exception as e:
         _warn("蓝区补全内部异常（非网络）：%r" % (e,))
-        return None
+        return {"ok": False, "error": "内部异常：%s" % (e,), "provider": c["provider"],
+                "model": c["model"], "elapsed_ms": int((time.time() - t0) * 1000), "usage": {}}
+
+
+def chat(prompt: str, system: str = "", timeout: float = 30.0, max_tokens: int = 700,
+         override: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """蓝区通用补全：只应接收**已脱敏**文本；无 key/失败返回 None（不冒充模型输出）。"""
+    r = chat_ex(prompt, system=system, timeout=timeout, max_tokens=max_tokens, override=override)
+    return str(r["text"]) if r.get("ok") else None
 
 
 def make_callable(template_name: str = "", branch: Optional[Dict[str, object]] = None):

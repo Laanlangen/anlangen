@@ -494,8 +494,30 @@ def suggest_for_doc(org: str, doc_id: int, limit: int = 15) -> Dict:
         d = c.execute("SELECT id, text FROM docs WHERE id=?", (int(doc_id),)).fetchone()
     if not d:
         return {"ok": False, "error": "没有这份文档（或不属于当前企业）"}
+    text = d["text"] or ""
+    # 三路合并：英文单证术语（带中文释义）+ 中文外贸种子词 + 统计候选；
+    # 人只认领候选，不需要背词表，也不依赖大模型。
+    merged: List[Dict] = []
+    seen = set()
+    for src, src_cn, items in (
+        ("en_term", "英文单证术语", trade.suggest_terms_en(text, limit)),
+        ("cn_seed", "外贸种子词", trade.suggest_terms_cn(text, limit)),
+        ("stat", "统计候选", suggest_terms(text, limit)),
+    ):
+        for x in items:
+            term = str(x.get("term") or "").strip()
+            key = term.lower()
+            if not term or key in seen:
+                continue
+            seen.add(key)
+            x = dict(x)
+            x["source"] = src
+            x["why"] = src_cn + ("·" + str(x.get("why")) if x.get("why") and x["why"] != src_cn else "")
+            merged.append(x)
+    merged.sort(key=lambda x: (-(int(x.get("count") or 0) * len(str(x.get("term") or ""))),
+                               str(x.get("term") or "")))
     return {"ok": True, "doc_id": int(doc_id), "uses_llm": False, "egress": "none",
-            "terms": suggest_terms(d["text"], limit)}
+            "terms": merged[:max(1, int(limit or 15))]}
 
 
 def export_samples(org: str) -> Dict:

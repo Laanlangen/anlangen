@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>anlangen · 企业大脑</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/brain.css">
+</head>
+<body class="br">
+
+<section class="br-gate" id="gate" hidden>
+  <div class="br-gate-in">
+    <div class="br-brand">anlangen <i>/</i> 企业大脑</div>
+    <p class="br-gate-say">一家企业一个独立大脑库。先抽取、再教、再复核；红区全部本地，蓝区必须逐次授权。</p>
+    <label><span>企业令牌</span><input id="token" type="password" placeholder="粘贴企业令牌"></label>
+    <div class="actions">
+      <button class="primary" id="btnEnter">进入</button>
+      <span class="br-err" id="gateErr"></span>
+    </div>
+    <p class="br-gate-note">令牌只保存在本机浏览器。模型 Key 可选，只存当前标签页，通过请求头发送，服务端不保存。</p>
+  </div>
+</section>
+
+<div class="br-wrap" id="main" hidden>
+  <header class="br-top">
+    <div class="br-left">
+      <div class="br-brand">anlangen <i>/</i> 企业版</div>
+      <h1 class="br-title">企业大脑</h1>
+    </div>
+    <div class="br-acts">
+      <button class="mini" id="btnRefresh">刷新</button>
+      <a class="mini" id="linkEnt" href="/enterprise">企业数据台</a>
+      <button class="mini" id="btnOut">退出</button>
+    </div>
+  </header>
+  <p class="br-sub" id="sub">载入中</p>
+
+  <div class="br-kpis" id="kpis"></div>
+
+  <div class="br-layout">
+    <aside class="br-side">
+      <section class="card">
+        <div class="card-h">新文档 <span>零联网抽取并入库</span></div>
+        <form id="uploadForm">
+          <label><span>选择文件（可解析的 PDF / Word / 文本 / HTML）</span>
+            <input type="file" id="fileInput" accept=".txt,.md,.html,.htm,.docx,.pdf"></label>
+          <label><span>标题（可选）</span><input id="upTitle" placeholder="例如：信用证 / 采购公告"></label>
+          <label><span>或直接粘贴正文</span>
+            <textarea id="upText" rows="6" placeholder="粘贴正文文本，或先选文件自动解析"></textarea></label>
+          <div class="actions">
+            <button class="primary" id="btnExtract" type="submit">抽取并入库</button>
+            <span class="br-msg" id="upMsg"></span>
+          </div>
+        </form>
+      </section>
+      <section class="card">
+        <div class="card-h">文档 <span id="docCount"></span></div>
+        <div class="doc-list" id="docList"></div>
+      </section>
+    </aside>
+
+    <main class="br-main">
+      <div class="br-empty" id="emptyHint">左侧选一份文档，或先上传/粘贴抽取。</div>
+
+      <div id="work" hidden>
+        <div class="doc-head">
+          <div>
+            <div class="doc-title" id="docTitle"></div>
+            <div class="doc-meta" id="docMeta"></div>
+          </div>
+          <div class="actions">
+            <button class="mini" id="btnReExtract">重新抽取</button>
+            <button class="mini" id="btnWordCand">领域词候选</button>
+          </div>
+        </div>
+
+        <nav class="br-tabs" id="tabs">
+          <button data-tab="extract" class="on">一期 · 抽取与复核<em>带原文偏移</em></button>
+          <button data-tab="learn">二期 · 教学与词典<em>版式 / 锚点</em></button>
+          <button data-tab="judge">三期 · 分类与关键句<em>本地模型</em></button>
+          <button data-tab="blue">四期 · 蓝区脱敏<em>逐次授权</em></button>
+        </nav>
+
+        <!-- 一期 -->
+        <section class="br-panel" data-panel="extract">
+          <div class="br-two">
+            <div class="card">
+              <div class="card-h">正文标注 <span>点标记查看并记隐式信号；拖选文字可教学</span></div>
+              <div class="annot" id="annotText"></div>
+              <div class="legend" id="legend"></div>
+            </div>
+            <div class="card">
+              <div class="card-h">当前命中 <span id="fieldCount"></span></div>
+              <div class="field-detail" id="fieldDetail"><p class="muted">点正文标记或下表一行查看详情。</p></div>
+              <div class="fields-wrap"><table class="tbl" id="fieldTable"></table></div>
+            </div>
+          </div>
+          <div class="br-two">
+            <div class="card">
+              <div class="card-h">教学一个新要素 <span>人命名，机器归纳左右锚点</span></div>
+              <div class="mini-grid">
+                <label><span>字段英文标识</span><input id="tField" placeholder="如 warranty"></label>
+                <label><span>中文标签</span><input id="tLabel" placeholder="如 质保期"></label>
+                <label class="wide"><span>值（必须在正文中出现）</span><input id="tValue" placeholder="如 验收合格后24个月"></label>
+                <label><span>start（可选）</span><input id="tStart" type="number"></label>
+                <label><span>end（可选）</span><input id="tEnd" type="number"></label>
+              </div>
+              <div class="actions">
+                <button class="mini" id="btnSelTeach" type="button">抓取正文选中片段</button>
+                <button class="primary" id="btnTeach" type="button">教一次</button>
+                <span class="br-msg" id="teachMsg"></span>
+              </div>
+              <p class="hint">同一字段 + 同一左右锚点被教满 3 次，后续同类文件自动命中并升级为「自动」；否定一次即降权停用。</p>
+            </div>
+            <div class="card">
+              <div class="card-h">领域词候选 <span>只做候选，人认领</span></div>
+              <div id="wordCand" class="chips"><p class="muted">点上方「领域词候选」查看本文字段/术语候选。</p></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 二期 -->
+        <section class="br-panel" data-panel="learn" hidden>
+          <div class="actions br-bar">
+            <button class="mini" id="btnLexRefresh">刷新词典与版式</button>
+            <span class="br-msg" id="lexMsg"></span>
+          </div>
+          <div class="br-two">
+            <div class="card">
+              <div class="card-h">锚点模板 <span>按确认次数排序；只属于本企业</span></div>
+              <div class="tbl-scroll"><table class="tbl" id="lexTable"></table></div>
+            </div>
+            <div class="card">
+              <div class="card-h">版式记忆 <span>骨架相似度 ≥ 0.72 视为同一版式</span></div>
+              <div class="tbl-scroll"><table class="tbl" id="layoutTable"></table></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h">学习信号 <span>显式复核 1.0 / 隐式弱信号 0.4 以下</span></div>
+            <div class="tbl-scroll"><table class="tbl" id="signalTable"></table></div>
+          </div>
+        </section>
+
+        <!-- 三期 -->
+        <section class="br-panel" data-panel="judge" hidden>
+          <div class="br-two">
+            <div class="card">
+              <div class="card-h">文档类型分类器 <span>字符 n-gram 朴素贝叶斯 + 质心余弦</span></div>
+              <div id="clsNow" class="cls-now"></div>
+              <div class="mini-grid">
+                <label class="wide"><span>用本标签训练当前文档</span><input id="clsLabel" placeholder="如 跟单信用证 / 出口合同 / 招标公告"></label>
+              </div>
+              <div class="actions">
+                <button class="mini" id="btnClsTrain" type="button">训练</button>
+                <button class="primary" id="btnClsPredict" type="button">预测当前文档</button>
+                <span class="br-msg" id="clsMsg"></span>
+              </div>
+              <div id="clsResult" class="cls-result"></div>
+            </div>
+            <div class="card">
+              <div class="card-h">关键句 <span id="ksMeta">TextRank + 领域线索 + 逻辑回归</span></div>
+              <div class="actions">
+                <label class="inline"><span>取前</span><input id="ksTop" type="number" value="5" min="1" max="20"></label>
+                <button class="primary" id="btnKs" type="button">打分</button>
+                <span class="br-msg" id="ksMsg"></span>
+              </div>
+              <div id="ksList" class="ks-list"></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h">逐字段置信校准 <span>只用本企业自己的复核记录；样本不足不放权</span></div>
+            <div class="actions br-bar">
+              <button class="mini" id="btnCal" type="button">刷新校准表</button>
+              <span class="br-msg" id="calMsg"></span>
+              <span class="cal-sum" id="calSum"></span>
+            </div>
+            <div class="tbl-scroll"><table class="tbl" id="calTable"></table></div>
+            <div id="calDetail" class="cal-detail"></div>
+          </div>
+        </section>
+
+        <!-- 四期 -->
+        <section class="br-panel" data-panel="blue" hidden>
+          <div class="br-two">
+            <div class="card">
+              <div class="card-h">1 · 本地脱敏预览 <span>不外发；预览内容即将来发出的全部内容</span></div>
+              <label><span>外发目的（记入台账）</span><input id="bluePurpose" placeholder="如 信用证要素中文摘要"></label>
+              <div class="actions">
+                <button class="primary" id="btnBluePreview" type="button">生成脱敏预览</button>
+                <button class="mini" id="btnBlueText" type="button">用当前文档正文</button>
+                <span class="br-msg" id="blueMsg"></span>
+              </div>
+              <label class="wide"><span>原文（可编辑或粘贴）</span>
+                <textarea id="blueSrc" rows="5" placeholder="点「用当前文档正文」或粘贴待脱敏文本"></textarea></label>
+              <div id="blueCounts" class="chips"></div>
+              <div class="masked-box"><pre id="blueMasked">（尚未生成预览）</pre></div>
+            </div>
+            <div class="card">
+              <div class="card-h">2 · 逐次授权外发 <span>只发占位符文本，回包本地回填</span></div>
+              <details class="llm-box" open>
+                <summary>模型 Key（可选，仅存本标签页，不落盘）</summary>
+                <div class="mini-grid">
+                  <label><span>服务商</span>
+                    <select id="llmProvider">
+                      <option value="deepseek">DeepSeek</option>
+                      <option value="dashscope">通义千问 / 阿里百炼</option>
+                      <option value="zhipu">智谱 GLM</option>
+                      <option value="moonshot">Moonshot</option>
+                      <option value="ollama">本地 Ollama（不联网）</option>
+                    </select></label>
+                  <label><span>模型（留空用服务商默认）</span><input id="llmModel" placeholder="deepseek-flash"></label>
+                  <label class="wide"><span>个人 Key（BYOK）</span>
+                    <input id="llmKey" type="password" autocomplete="off" placeholder="留空则使用服务端企业共享 Key"></label>
+                </div>
+                <p class="hint">无 Key 时不会冒充模型输出：会明确返回「蓝区模型不可用；未外发」，且不记外发台账。</p>
+              </details>
+              <div class="actions">
+                <label class="check-label"><input type="checkbox" id="blueConsent"> 我已看过上方脱敏预览，授权这一次外发</label>
+              </div>
+              <div class="actions">
+                <button class="primary" id="btnBlueSend" type="button" disabled>授权外发这一次</button>
+                <span class="br-msg" id="blueSendMsg"></span>
+              </div>
+              <div id="blueResult" class="blue-result"></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h">外发台账与零外发证明 <span>哈希链：每条含 prev_hash → hash</span></div>
+            <div class="actions br-bar">
+              <button class="mini" id="btnEgress" type="button">刷新台账</button>
+              <span class="br-msg" id="egMsg"></span>
+              <span class="cal-sum" id="egSum"></span>
+            </div>
+            <div class="tbl-scroll"><table class="tbl" id="egTable"></table></div>
+            <div id="egProof" class="proof-box"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+<script src="/brain.js"></script>
+</body>
+</html>

@@ -97,13 +97,13 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | POST | `/api/brain/extract` | 企业规则大脑（一期）抽取：`{text,title?}` 或 `{file:{name,data(base64)}}`；返回 `{id,fields[],stats,conflicts,uses_llm:false,egress:"none"}`，字段带 `start/end/rule_id/conf/status(auto\|review)`，同字段多值标冲突转待核 |
 | POST | `/api/brain/review` | 复核 `{doc_id,id,action:confirm\|correct\|reject,value?}`；沉淀为本企业标注样本（独立库，跨企业隔离） |
 | POST | `/api/brain/event` | 隐式反馈 `{doc_id,id?,event:view_source\|ignore\|confirm_layout,field?}`；弱信号仅入本地学习池 |
-| GET | `/api/brain/docs?limit=` / `/api/brain/doc?id=` | 本企业大脑文档列表 / 单文档字段与统计 |
+| GET | `/api/brain/docs?limit=` / `/api/brain/doc?id=&full=1` | 本企业大脑文档列表 / 单文档字段与统计；`full=1` 返回正文 `text`（供 `/brain` 工作台标注原文） |
 | GET | `/api/brain/signals?doc_id=` | 学习池信号汇总（显式权重 1.0、隐式按事件权重，可核查） |
 | GET | `/api/brain/suggest?id=&limit=` | 领域词候选（冒号前标签/引号/书名号/高频片段，纯统计，供人认领命名） |
 | POST | `/api/brain/teach` | 二期：人工高亮并命名新要素 `{doc_id, field, label, value?\|start?,end?}` → 归纳锚点模板，下次自动命中（`confirms>=3` 升自动） |
 | GET | `/api/brain/lexicon?limit=&layouts=` | 二期：本企业的锚点模板（字段/左右锚点/命中/确认/否决）与版式记忆列表 |
-| POST | `/api/brain/classify/train` | 三期：标注文档类型 `{text\|doc_id, label}`，增量训练字符 n-gram 朴素贝叶斯 |
-| POST | `/api/brain/classify` | 三期：预测类型 `{text\|doc_id}` → `{label,confidence,source:learned\|prior}` |
+| POST | `/api/brain/classify/train` | 三期：标注文档类型 `{text\|doc_id, label}`，增量训练字符 2–4 gram TF-IDF 朴素贝叶斯 + 质心 |
+| POST | `/api/brain/classify` | 三期：预测类型 `{text\|doc_id}` → `{label,confidence,scores,why_terms,source:learned\|prior}` |
 | POST | `/api/brain/sentences` | 三期：关键句打分 `{text\|doc_id, top?}` → 带 `start/end/score/why` 的句子 |
 | POST | `/api/brain/sentence_feedback` | 三期：句子重要性标注 `{doc_id, idx, label:1\|0}`；满 5 条自动微调权重 |
 | GET | `/api/brain/calibration?field=` | 三期：逐字段置信校准表/实际通过率/建议自动阈值（仅本企业复核记录；样本不足为 null） |
@@ -116,6 +116,7 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/admin/export?token=&fmt=json\|md\|csv\|html` | 完整导出（html 为单文件离线报告） |
 | POST | `/api/admin/assumptions?token=` | 修改效率估算口径 |
 | GET | `/console` | 管理者监控台（令牌门禁，管理视角，不含网站库/热度/日程） |
+| GET | `/brain?token=` | 企业大脑工作台：抽取复核/教学词典/分类关键句校准/蓝区脱敏授权与台账（静态页 `brain.html+brain.js+brain.css`，数据全部走 `/api/brain/*`） |
 | GET | `/api/console/overview?token=&days=` | 小组 × 成员 × 下达回执矩阵 + 使用概览 |
 | GET | `/api/group` | 我所在的小组：成员、下达、我的已读与待确认数 |
 | POST | `/api/group/create` | 建组 `{name, shown}` → `{gid, code}`（`code` 是 7 位邀请码） |

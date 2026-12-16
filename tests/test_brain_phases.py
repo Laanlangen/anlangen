@@ -112,6 +112,16 @@ class TestPhase2Learn(_BrainBase):
 
 
 class TestPhase3Model(_BrainBase):
+    def test_suggest_merges_foreign_trade_terms(self):
+        org = "ORG-SUG-1"
+        lc = _text(TRADE, "sec_lc_keyuan_2011.txt")
+        got = store.extract_doc(org, lc, title="信用证")
+        sug = store.suggest_for_doc(org, got["id"], 12)
+        self.assertTrue(sug["ok"])
+        self.assertTrue(any(t.get("source") == "en_term" and t.get("zh") for t in sug["terms"]),
+                        "英文单证应给出带中文释义的术语候选")
+        self.assertFalse(sug["uses_llm"])
+
     def test_classifier_prior_and_learned(self):
         org = "ORG-MODEL-1"
         lc = _text(TRADE, "sec_lc_keyuan_2011.txt")
@@ -170,6 +180,8 @@ class TestPhase3Model(_BrainBase):
         self.assertEqual(f["confirmed"], 2)
         self.assertEqual(f["precision"], 1.0)
         self.assertTrue(f["curve"][0]["recommended"])
+        self.assertIn("wilson_low", f["curve"][0])
+        self.assertIn("adjusted_rate", f["curve"][0])
         self.assertEqual(model.calibration_report(org, "buyer")["threshold"], 0.85)
 
 

@@ -445,6 +445,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/enterprise.css":
             self._static("enterprise.css", "text/css; charset=utf-8")
             return
+        if path in ("/brain", "/brain.html"):
+            self._static("brain.html", "text/html; charset=utf-8")
+            return
+        if path == "/brain.js":
+            self._static("brain.js", "application/javascript; charset=utf-8")
+            return
+        if path == "/brain.css":
+            self._static("brain.css", "text/css; charset=utf-8")
+            return
         if path in ("/owner", "/owner.html"):
             self._static("owner.html", "text/html; charset=utf-8")
             return
@@ -526,6 +535,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 did = 0
             got = brain.get_doc(_brain_org(ident), did)
+            if got.get("ok") and str((qs.get("full") or [""])[0]).lower() in ("1", "true", "yes"):
+                got["text"] = _brain_text(_brain_org(ident), did)
             self._json(got, 200 if got.get("ok") else 404)
             return
         if path == "/api/brain/signals":

@@ -580,8 +580,9 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
   （字符偏移，可点击回原句）、`rule_id`、`conf`、`status`；同字段多值**不拍板**，标冲突转待核。
 - `store.py`：一家企业一个独立 sqlite（`data/brain/<sha1(org)>.sqlite`）；
   确认/更正/驳回逐条沉淀为本企业标注样本，跨企业物理隔离，不共享样本与权重。
-- `tools/brain.py`：命令行 `extract / list / show / review`。
-- 接口：`POST /api/brain/extract`、`POST /api/brain/review`、`POST /api/brain/event`、`GET /api/brain/docs`、`GET /api/brain/doc?id=`、`GET /api/brain/signals`、`GET /api/brain/suggest?id=`（企业令牌鉴权，按令牌 `org` 隔离）。
+- 网页工作台：打开 `/brain?token=…`（企业数据台右上角有入口）——上传/粘贴抽取、正文标注点选、复核、教学、词典版式、分类/关键句/校准、蓝区脱敏预览与逐次授权外发、外发台账与零外发证明均已接入 `/api/brain/*`。
+- `tools/brain.py`：命令行覆盖一至四期：`extract / list / show / review`、`teach / lexicon / relearn`、`classify train|predict`、`sentences / sentence-feedback / calibration`、`signals / suggest / event`、`blue preview|send|status / egress`。
+- 接口：`POST /api/brain/extract`、`POST /api/brain/review`、`POST /api/brain/event`、`GET /api/brain/docs`、`GET /api/brain/doc?id=&full=1`、`GET /api/brain/signals`、`GET /api/brain/suggest?id=`（企业令牌鉴权，按令牌 `org` 隔离）。
 - 隐式反馈（弱信号，仅本地）：`view_source`(0.4) 点开原文对照、`ignore`(-0.2) 忽略字段、`confirm_layout`(0.3) 连续确认同一版式；显式复核 `confirm/correct` 1.0、`reject` -1.0，按字段汇总的权重可在 `/api/brain/signals` 核查，不做黑箱。
 - 领域词候选（不靠通用词表）：`suggest_terms` 用冒号前标签、引号/书名号内说法、高频 3–6 字片段找「这家企业文档自己的关键词」，人只需认领/命名，不用手写正则。
 - 校准 ≠ 训练：逐字段用本企业历史确认记录算「置信档 → 实际通过率」的查表并滚动更新，不改规则、不做梯度更新，可解释、可回滚。
@@ -593,9 +594,9 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 - 锚点模板：人工确认/更正（`review`）或**高亮一段+命名**（`POST /api/brain/teach`）→ 自动归纳「左 10 字 + 值类型 + 右 10 字」模板。下次同句式出现直接抽成 `learned:tpl_<id>`（默认待核；同模板确认满 3 次升级自动通过）；被否决（`reject_field`）即停用；`GET /api/brain/lexicon` 可查全部模板。
 
 ### 三期：分类器 + 关键句打分 + 校准（`model.py`）
-- 文档类型：字符 2–3 gram 多项式朴素贝叶斯（`POST /api/brain/classify/train` 标注即学，`POST /api/brain/classify` 预测）；未训练时退回外贸先验规则并如实标 `source:"prior"`；
-- 关键句：位置/数字/日期/金额/义务词/当事方 11 个特征 + 逻辑回归；`POST /api/brain/sentences` 返回带偏移的 top 句；`POST /api/brain/sentence_feedback` 标重要/不重要，满 5 条自动 SGD 微调（向先验做 L2 约束，权重可查）；
-- 校准：`GET /api/brain/calibration` 只用本企业复核记录算逐字段「置信分档→实际通过率」，n≥2 且通过率≥98% 才给出建议自动阈值，否则 `null`（暂不放权）。
+- 文档类型：字符 2–4 gram TF-IDF 加权多项式朴素贝叶斯 + 类质心余弦相似度融合（`POST /api/brain/classify/train` 标注即学，`POST /api/brain/classify` 预测，返回判别力最强的 `why_terms`）；未训练时退回外贸先验规则并如实标 `source:"prior"`；
+- 关键句：TextRank 句子图中心性 + 日期/金额/义务/期限/单证术语/违约/付款/数量/机构等 18 维线索特征 + 逻辑回归；`POST /api/brain/sentences` 返回带偏移与可解释 `why` 的 top 句，抽取时做最大边际相关去重；`POST /api/brain/sentence_feedback` 标重要/不重要，满 5 条自动 SGD 微调（向先验做 L2 约束，权重与训练准确率/对数损失可查）；
+- 校准：`GET /api/brain/calibration` 只用本企业复核记录算逐字段「置信分档→实际通过率」，附 Wilson 95% 区间与 Beta 平滑率；n≥2 且通过率≥98% 才给出建议自动阈值，否则 `null`（暂不放权）。
 
 ### 四期：红蓝双通道 + 脱敏 + airgap + 出站哈希链（`blue.py`）
 - 红区默认本地：`uses_llm:false`、`egress:0`；
@@ -603,12 +604,20 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 - 蓝区三步：`POST /api/brain/blue/preview` 生成脱敏预览（不外发）→ 用户看过带 `consent:true` 调 `POST /api/brain/blue/send` → 只发占位符文本，回包本地回填；`send` 拒绝重复外发，映射不回传；
 - 硬闸：环境变量 `ANLANGEN_AIRGAP=1` 时蓝区直接禁用（`blocked:"airgap"`），台账 0 条；`GET /api/brain/egress` 出站台账 + `prev_hash→hash` 链校验 + `proof` 零外发证明（篡改可检出）；
 - 模型通道：默认走 `llm.chat`（OpenAI 兼容 / Ollama，需配 `ANLANGEN_LLM_KEY` 或自托管），也可注入自定义 callable；未配置时拒绝外发、不记假记录。
+- DeepSeek 默认模型已更新为 `deepseek-flash`（旧 `deepseek-chat/ reasoner` 已于 2026-07-24 下线）；BYOK 通过 `X-LLM-Key`/`X-LLM-Provider`/`X-LLM-Model` 请求头临时覆盖，不落盘。员工无需各自持 Key：企业服务端配一把共享 Key + 企业令牌逐次授权即可；想自己付费的员工再走 BYOK。
+- 真实模型端到端实测脚本：`tools/brain_e2e.py --file examples/trade/sec_lc_keyuan_2011.txt --purpose "信用证要素中文摘要" --show-result`（Key 只读环境变量；输出耗时、token 用量、按官方刊例估算的费用、外发台账哈希）；本地 Ollama 或带免费额度的服务商可 0 成本跑通。
 
 ```bash
 python -m unittest tests.test_brain tests.test_trade tests.test_brain_phases -v
 python tools/brain.py extract examples/real/ccgp_t20251120_25734773.html
 # 入库 → 复核（存企业大脑样本）
 python tools/brain.py extract examples/real/customs_2025_58.pdf --org ACME --save
+python tools/brain.py teach 1 warranty 质保期 --value 验收合格后24个月 --org ACME
+python tools/brain.py classify train --org ACME --doc-id 1 --label 跟单信用证
+python tools/brain.py sentences --org ACME --doc-id 1 --top 5
+python tools/brain.py blue preview --org ACME --doc-id 1 --purpose 摘要
+# 真模型实测（Key 只从环境变量读；先 export ANLANGEN_LLM_KEY=...）
+python tools/brain_e2e.py --file examples/trade/sec_lc_keyuan_2011.txt --purpose "信用证要素中文摘要"
 ```
 
 ## 双层架构中的位置
