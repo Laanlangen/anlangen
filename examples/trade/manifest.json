@@ -1,0 +1,39 @@
+{
+ "note": "公开可查的真实外贸文件，仅作离线测试夹具；txt 为 anlangen.docparse 从原文件抽取的正文，未改一字。",
+ "fetched_at": "2026-12-16",
+ "files": [
+  {
+   "file": "sec_lc_keyuan_2011.htm",
+   "text": "sec_lc_keyuan_2011.txt",
+   "title": "真实跟单信用证（SWIFT MT700）：招商银行宁波分行开立，宁波科元塑料 → Mercuria Energy Trading",
+   "publisher": "SEC EDGAR（上市公司附件 Exhibit 10.52，公开备案）",
+   "date": "2011-10-14",
+   "url": "https://www.sec.gov/Archives/edgar/data/1326396/000121390012005412/posama3ex10lii_keyuan.htm",
+   "note": "真实进口信用证电文：USD 14,792,760，塔林→舟山，低硫燃料油，UCP LATEST VERSION",
+   "sha256": "d14053c70c21d52a5c911c065b0aae9cba2ab2c17d99bae272f60bf93ccb178b",
+   "bytes": 50073
+  },
+  {
+   "file": "sse_603268_20251010.pdf",
+   "text": "sse_603268_20251010.txt",
+   "title": "广东松发陶瓷：下属公司签订日常经营重大合同的公告（2025临-104）",
+   "publisher": "上海证券交易所（603268 公告）",
+   "date": "2025-10-10",
+   "url": "https://big5.sse.com.cn/disclosure/listedinfo/announcement/c/new/2025-10-10/603268_20251010_WIPK.pdf",
+   "note": "真实出口合同公告：6 艘 VLCC，6-9 亿美元，美元支付，LMAA 伦敦仲裁",
+   "sha256": "4e5d742170c8d9e019ae78f642b8d2b43565ba2b7126ec75b191a4154356a4d3",
+   "bytes": 109689
+  },
+  {
+   "file": "ccgp_jlu_wt25105.html",
+   "text": "ccgp_jlu_wt25105.txt",
+   "title": "激光导热仪采购招标公告（JLU-WT25105，允许进口产品投标）",
+   "publisher": "中国政府采购网（吉林大学）",
+   "date": "2025-06-10",
+   "url": "https://www.ccgp.gov.cn/cggg/zygg/gkzb/202506/t20250610_24750067.htm",
+   "note": "真实进口设备招标：预算 250 万元、允许进口、收到信用证后 120 日内发货",
+   "sha256": "67b79031c34c4e7501fb94dd5b2e346a6596a9753daefd5d60b8e80de2719c64",
+   "bytes": 14062
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+{
+ "note": "公开可查的真实文件，仅作离线测试夹具；正文 txt 由主站 anlangen.docparse 从原文件抽取，未改一字。",
+ "fetched_at": "2026-12-16",
+ "files": [
+  {
+   "file": "customs_2025_58.pdf",
+   "text": "customs_2025_58.txt",
+   "title": "中华人民共和国海关总署公告 2025 年第 58 号（对原产于美国的进口商品加征关税措施有关执行事项的公告）",
+   "publisher": "中华人民共和国海关总署",
+   "url": "http://www.customs.gov.cn/gss/fileDir/resource/cms/article/2692452/6588510/%E6%B5%B7%E5%85%B3%E6%80%BB%E7%BD%B2%E5%85%AC%E5%91%8A2025%E5%B9%B4%E7%AC%AC58%E5%8F%B7%EF%BC%88%E5%85%B3%E4%BA%8E%E5%AF%B9%E5%8E%9F%E4%BA%A7%E4%BA%8E%E7%BE%8E%E5%9B%BD%E7%9A%84%E8%BF%9B%E5%8F%A3%E5%95%86%E5%93%81%E5%8A%A0%E5%BE%81%E5%85%B3%E7%A8%8E%E6%8E%AA%E6%96%BD%E6%9C%89%E5%85%B3%E6%89%A7%E8%A1%8C%E4%BA%8B%E9%A1%B9%E7%9A%84%E5%85%AC%E5%91%8A%EF%BC%89.pdf",
+   "date": "2025-04-09",
+   "sha256": "961665e8153e913802143d8752cf986d8569c095fac9efa944bcc9bf628f3209",
+   "bytes": 161084
+  },
+  {
+   "file": "sse_688621_20251212.pdf",
+   "text": "sse_688621_20251212.txt",
+   "title": "北京阳光诺和药物研究股份有限公司关于自愿披露对外投资的公告（公告编号：2025-108）",
+   "publisher": "上海证券交易所（上市公司公告）",
+   "url": "https://big5.sse.com.cn/disclosure/listedinfo/announcement/c/new/2025-12-12/688621_20251212_U9CP.pdf",
+   "date": "2025-12-12",
+   "sha256": "7ae3f972a258669c9a48f1e54669b07db58613d67497c8237325213009903ff0",
+   "bytes": 291747
+  },
+  {
+   "file": "ccgp_t20251120_25734773.html",
+   "text": "ccgp_t20251120_25734773.txt",
+   "title": "财政部信息网络中心中央政府采购管理系统升级改造项目公开招标公告",
+   "publisher": "中国政府采购网",
+   "url": "https://www.ccgp.gov.cn/cggg/zygg/gkzb/202511/t20251120_25734773.htm",
+   "date": "2025-11-20",
+   "sha256": "e13a93010572869a4c35bb63c4549137db93877a630779bee17ac35bc057ea60",
+   "bytes": 15412
+  }
+ ]
+}

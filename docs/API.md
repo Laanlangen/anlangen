@@ -94,6 +94,12 @@ t = Template(name="校招", fields=["岗位", "地点", "截止日期"], keyword
 | GET | `/api/library/docs?limit=&level=&q=&full=1` | 文档列表 `{total, docs[]}`（不含正文，避免一次拉爆）；`full=1` 时带 `text`，供插件项目（anlangen-lqa）拉取待本地化文档 |
 | | ↳ 分工：主站做到**抓取 + 通用解析 + 入库/检索/台账**；语言识别、翻译、术语库、LQA 在 `Laanlangen/anlangen-lqa` |
 | | ↳ 文档形状与插件分工见 `docs/PLUGIN-CONTRACT.md`；解析/翻译/LQA 在独立插件项目里做 |
+| POST | `/api/brain/extract` | 企业规则大脑（一期）抽取：`{text,title?}` 或 `{file:{name,data(base64)}}`；返回 `{id,fields[],stats,conflicts,uses_llm:false,egress:"none"}`，字段带 `start/end/rule_id/conf/status(auto\|review)`，同字段多值标冲突转待核 |
+| POST | `/api/brain/review` | 复核 `{doc_id,id,action:confirm\|correct\|reject,value?}`；沉淀为本企业标注样本（独立库，跨企业隔离） |
+| POST | `/api/brain/event` | 隐式反馈 `{doc_id,id?,event:view_source\|ignore\|confirm_layout,field?}`；弱信号仅入本地学习池 |
+| GET | `/api/brain/docs?limit=` / `/api/brain/doc?id=` | 本企业大脑文档列表 / 单文档字段与统计 |
+| GET | `/api/brain/signals?doc_id=` | 学习池信号汇总（显式权重 1.0、隐式按事件权重，可核查） |
+| GET | `/api/brain/suggest?id=&limit=` | 领域词候选（冒号前标签/引号/书名号/高频片段，纯统计，供人认领命名） |
 | GET | `/api/admin/overview?token=` | 实测指标 + 身份连续性 + 效率估算 |
 | GET | `/api/admin/export?token=&fmt=json\|md\|csv\|html` | 完整导出（html 为单文件离线报告） |
 | POST | `/api/admin/assumptions?token=` | 修改效率估算口径 |

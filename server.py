@@ -27,6 +27,7 @@ from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
 from anlangen import llm, vision, impact, identity, docparse
+from anlangen.brain import store as brain
 
 # 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
 PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8766))
@@ -296,6 +297,11 @@ def _owner_ok(req, qs) -> Optional[dict]:
     return ident if ident and ident.get("role") == "owner" else None
 
 
+def _brain_org(ident: dict) -> str:
+    """企业大脑归属：令牌上的 org；没填就按令牌身份单独隔离，绝不落到公共桶。"""
+    return (ident.get("org") or "").strip() or ("personal:" + (ident.get("tid") or ""))
+
+
 def _latest_intel() -> int:
     """最后一次采集的提炼条数（所有使用者各自最新一次之和）。"""
     try:
@@ -488,6 +494,54 @@ class Handler(BaseHTTPRequestHandler):
                                                (qs.get("q") or [""])[0],
                                                with_text=str((qs.get("full") or [""])[0]).lower()
                                                in ("1", "true", "yes"))})
+            return
+        if path == "/api/brain/docs":
+            # 企业规则大脑（一期）：每个企业独立库，只看自己那家的文档与抽取。
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            self._json({"ok": True, "kind": "brain", "uses_llm": False, "egress": "none",
+                        "docs": brain.list_docs(org, int((qs.get("limit") or ["50"])[0])),
+                        "summary": brain.summary(org)})
+            return
+        if path == "/api/brain/doc":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            try:
+                did = int((qs.get("id") or ["0"])[0])
+            except ValueError:
+                did = 0
+            got = brain.get_doc(_brain_org(ident), did)
+            self._json(got, 200 if got.get("ok") else 404)
+            return
+        if path == "/api/brain/signals":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            did = (qs.get("doc_id") or [""])[0]
+            try:
+                didv = int(did) if did else None
+            except ValueError:
+                didv = None
+            self._json(brain.learning_signals(_brain_org(ident), didv))
+            return
+        if path == "/api/brain/suggest":
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"error": "需要企业令牌"}, 403)
+                return
+            try:
+                did = int((qs.get("id") or ["0"])[0])
+            except ValueError:
+                did = 0
+            got = brain.suggest_for_doc(_brain_org(ident), did,
+                                        int((qs.get("limit") or ["15"])[0]))
+            self._json(got, 200 if got.get("ok") else 404)
             return
         if path == "/api/enterprise/overview":
             # 企业版数据台是付费面，一律要令牌；不给游客看半张表
@@ -704,6 +758,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        qs = parse_qs(urlparse(self.path).query)
         body = self._body()
         _log_hit(self, "POST " + path)
 
@@ -805,6 +860,96 @@ class Handler(BaseHTTPRequestHandler):
                 pname, pver = str(plugin), ""
             got = store.doc_ingest(docs, pname, pver)
             self._json({"ok": True, **got, "by": ident["label"] or ident["tid"]})
+            return
+        if path == "/api/brain/extract":
+            # 一期抽取：确定性规则 + 原文偏移 + 置信分档；不联网、不调模型。
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            text, title, filename = "", body.get("title") or "", body.get("filename") or ""
+            f = body.get("file")
+            if isinstance(f, dict):
+                import base64 as _b64
+                filename = str(f.get("name") or filename or "未命名")[:200]
+                raw = str(f.get("data") or f.get("base64") or "")
+                if raw.startswith("data:"):
+                    raw = raw.split(",", 1)[-1]
+                try:
+                    doc, why = docparse.parse_bytes(filename, _b64.b64decode(raw, validate=False))
+                except Exception:
+                    doc, why = None, "base64 解码失败"
+                if not doc:
+                    self._json({"ok": False, "error": why or "文件解析失败"}, 400)
+                    return
+                text = doc.get("text") or ""
+                title = title or doc.get("title") or ""
+            elif isinstance(body.get("text"), str):
+                text = body["text"]
+            if not text.strip():
+                self._json({"ok": False, "error": "缺少 text（或 file {name, data}）"}, 400)
+                return
+            if len(text) > 2_000_000:
+                self._json({"ok": False, "error": "正文过长（上限 200 万字符），请拆分后提交"}, 413)
+                return
+            got = brain.extract_doc(org, text, title=title, filename=filename,
+                                    by_tid=ident["tid"], by_label=ident.get("label") or "")
+            try:
+                store._ledger_append(ident["tid"], "brain.extract", ident.get("label") or ident["tid"],
+                                     path="/api/brain/extract",
+                                     detail="doc=%s fields=%s auto=%s review=%s 零外发" % (
+                                         got.get("id"), got.get("stats", {}).get("total"),
+                                         got.get("stats", {}).get("auto"),
+                                         got.get("stats", {}).get("review")))
+            except Exception:
+                pass
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/brain/review":
+            # 人工复核：确认/更正/驳回，每次都记一行本企业标注样本。
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            org = _brain_org(ident)
+            try:
+                did = int(body.get("doc_id"))
+                eid = int(body.get("id") or body.get("extraction_id"))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "error": "需要 doc_id 与 id（抽取结果 id）"}, 400)
+                return
+            got = brain.review(org, did, eid, str(body.get("action") or ""),
+                               value=str(body.get("value") or ""),
+                               by_tid=ident["tid"], by_label=ident.get("label") or "")
+            try:
+                if got.get("ok"):
+                    store._ledger_append(ident["tid"], "brain.review",
+                                         ident.get("label") or ident["tid"],
+                                         path="/api/brain/review",
+                                         detail="doc=%d id=%d action=%s field=%s" % (
+                                             did, eid, got.get("action"), got.get("field")))
+            except Exception:
+                pass
+            self._json(got, 200 if got.get("ok") else 400)
+            return
+        if path == "/api/brain/event":
+            # 隐式反馈：点开原文对照 / 忽略字段 / 同一版式再次确认（弱信号，仅入本地学习池）
+            ident = _auth(self, qs)
+            if not ident:
+                self._json({"ok": False, "error": "需要企业令牌"}, 403)
+                return
+            try:
+                did = int(body.get("doc_id"))
+            except (TypeError, ValueError):
+                self._json({"ok": False, "error": "需要 doc_id"}, 400)
+                return
+            got = brain.record_event(
+                _brain_org(ident), did, str(body.get("event") or ""),
+                extraction_id=int(body.get("id") or body.get("extraction_id") or 0),
+                field=str(body.get("field") or ""), layout=str(body.get("layout") or ""),
+                by_tid=ident["tid"], by_label=ident.get("label") or "")
+            self._json(got, 200 if got.get("ok") else 400)
             return
         if path == "/api/group/create":
             me = _owner(self)

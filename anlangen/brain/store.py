@@ -1,0 +1,423 @@
+"""企业大脑的存储（一期）：一家企业一个独立 sqlite，复核即标注样本。
+
+隔离：库文件按 org 哈希命名存 ``data/brain/<sha1(org)[:20]>.sqlite``，不同企业之间
+没有共享表、共享权重、共享样本。目录可用 ``ANLANGEN_BRAIN_DIR`` 覆盖。
+一期不做在线学习，只把「确认 / 更正 / 驳回」原样沉淀为可回溯的样本行，
+二期（词典归纳、版式记忆、分类器）直接吃这些行。
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Dict, Iterator, List, Optional
+
+from .rules import ENGINE
+from . import trade
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_LOCK = threading.Lock()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS docs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sha256 TEXT NOT NULL UNIQUE,
+    title TEXT DEFAULT '',
+    filename TEXT DEFAULT '',
+    text TEXT DEFAULT '',
+    chars INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS extractions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    label TEXT DEFAULT '',
+    value TEXT NOT NULL,
+    norm TEXT DEFAULT '',
+    start INTEGER NOT NULL,
+    end INTEGER NOT NULL,
+    snippet TEXT DEFAULT '',
+    rule_id TEXT NOT NULL,
+    conf REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'review',
+    review_value TEXT DEFAULT '',
+    review_action TEXT DEFAULT '',
+    review_by TEXT DEFAULT '',
+    review_at TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_ext_doc ON extractions(doc_id);
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id INTEGER NOT NULL,
+    extraction_id INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    action TEXT NOT NULL,
+    before_value TEXT DEFAULT '',
+    after_value TEXT DEFAULT '',
+    rule_id TEXT DEFAULT '',
+    by_tid TEXT DEFAULT '',
+    by_label TEXT DEFAULT '',
+    ts TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_id INTEGER NOT NULL,
+    extraction_id INTEGER DEFAULT 0,
+    event TEXT NOT NULL,
+    field TEXT DEFAULT '',
+    layout TEXT DEFAULT '',
+    by_tid TEXT DEFAULT '',
+    by_label TEXT DEFAULT '',
+    ts TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_events_doc ON events(doc_id);
+"""
+
+# 隐式反馈权重：显式复核 1.0 / -1.0；点开原文对照、连续确认同一版式只是弱信号。
+EVENT_WEIGHTS = {"view_source": 0.4, "ignore": -0.2, "confirm_layout": 0.3,
+                 "confirm": 1.0, "correct": 1.0, "reject": -1.0}
+
+
+def brain_dir() -> str:
+    d = (os.environ.get("ANLANGEN_BRAIN_DIR") or "").strip() or os.path.join(_ROOT, "data", "brain")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _slug(org: str) -> str:
+    return hashlib.sha1((org or "").encode("utf-8")).hexdigest()[:20]
+
+
+def org_path(org: str) -> str:
+    return os.path.join(brain_dir(), _slug(org) + ".sqlite")
+
+
+@contextmanager
+def _conn(org: str) -> Iterator[sqlite3.Connection]:
+    if not (org or "").strip():
+        raise ValueError("缺少企业标识 org")
+    with _LOCK:
+        c = sqlite3.connect(org_path(org), timeout=15)
+        c.row_factory = sqlite3.Row
+        try:
+            c.executescript(SCHEMA)
+            cols = {r[1] for r in c.execute("PRAGMA table_info(docs)").fetchall()}
+            if "text" not in cols:
+                c.execute("ALTER TABLE docs ADD COLUMN text TEXT DEFAULT ''")
+            c.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('org',?)", (org,))
+            c.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('engine',?)", (ENGINE,))
+            c.commit()
+            yield c
+        finally:
+            c.close()
+
+
+def _row(r: sqlite3.Row) -> Dict:
+    return dict(r)
+
+
+def extract_doc(org: str, text: str, title: str = "", filename: str = "",
+                by_tid: str = "", by_label: str = "") -> Dict:
+    """抽取并入库；同一份正文（sha256）重复提交返回已有结果，不重复建样本。"""
+    text = text or ""
+    sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    res = trade.extract(text)
+    with _conn(org) as c:
+        old = c.execute("SELECT id, title, filename, chars, created_at FROM docs WHERE sha256=?",
+                        (sha,)).fetchone()
+        if old:
+            doc_id = old["id"]
+            reused = True
+        else:
+            cur = c.execute(
+                "INSERT INTO docs(sha256,title,filename,text,chars,created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (sha, title or "", filename or "", text, len(text), _now()))
+            doc_id = cur.lastrowid
+            reused = False
+            for h in res["fields"]:
+                c.execute(
+                    "INSERT INTO extractions(doc_id,field,label,value,norm,start,end,snippet,"
+                    "rule_id,conf,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (doc_id, h["field"], h["label"], h["value"], h["norm"],
+                     h["start"], h["end"], h["snippet"], h["rule_id"], h["conf"], h["status"]))
+            c.commit()
+    got = get_doc(org, doc_id)
+    got.update({"ok": True, "engine": res["engine"], "uses_llm": False, "egress": "none",
+                "sha256": sha, "reused": reused})
+    return got
+
+
+def list_docs(org: str, limit: int = 50) -> List[Dict]:
+    limit = max(1, min(int(limit or 50), 500))
+    with _conn(org) as c:
+        rows = c.execute(
+            "SELECT d.id, d.sha256, d.title, d.filename, d.chars, d.created_at,"
+            " COUNT(e.id) AS total,"
+            " SUM(CASE WHEN e.status='auto' THEN 1 ELSE 0 END) AS auto,"
+            " SUM(CASE WHEN e.status='review' THEN 1 ELSE 0 END) AS review,"
+            " SUM(CASE WHEN e.status='confirmed' THEN 1 ELSE 0 END) AS confirmed,"
+            " SUM(CASE WHEN e.status='corrected' THEN 1 ELSE 0 END) AS corrected,"
+            " SUM(CASE WHEN e.status='rejected' THEN 1 ELSE 0 END) AS rejected"
+            " FROM docs d LEFT JOIN extractions e ON e.doc_id=d.id"
+            " GROUP BY d.id ORDER BY d.id DESC LIMIT ?", (limit,)).fetchall()
+    out = []
+    for r in rows:
+        d = _row(r)
+        for k in ("auto", "review", "confirmed", "corrected", "rejected", "total"):
+            d[k] = int(d[k] or 0)
+        out.append(d)
+    return out
+
+
+def get_doc(org: str, doc_id: int) -> Dict:
+    with _conn(org) as c:
+        d = c.execute("SELECT id, sha256, title, filename, chars, created_at FROM docs WHERE id=?",
+                      (int(doc_id),)).fetchone()
+        if not d:
+            return {"ok": False, "error": "没有这份文档（或不属于当前企业）"}
+        rows = c.execute("SELECT * FROM extractions WHERE doc_id=? ORDER BY start, id",
+                         (int(doc_id),)).fetchall()
+    fields = []
+    for r in rows:
+        x = _row(r)
+        x["status"] = _review_status(x)
+        fields.append(x)
+    doc = _row(d)
+    doc.update({"ok": True, "fields": fields, "stats": _stats(fields),
+                "brain_isolated": True, "uses_llm": False, "egress": "none"})
+    return doc
+
+
+def _review_status(x: Dict) -> str:
+    if x.get("review_action") == "confirm":
+        return "confirmed"
+    if x.get("review_action") == "correct":
+        return "corrected"
+    if x.get("review_action") == "reject":
+        return "rejected"
+    return x.get("status") or "review"
+
+
+def _stats(fields: List[Dict]) -> Dict:
+    st: Dict[str, int] = {}
+    for f in fields:
+        st[f["status"]] = st.get(f["status"], 0) + 1
+    return {"total": len(fields),
+            "auto": st.get("auto", 0), "review": st.get("review", 0),
+            "confirmed": st.get("confirmed", 0), "corrected": st.get("corrected", 0),
+            "rejected": st.get("rejected", 0)}
+
+
+ACTIONS = {"confirm", "correct", "reject"}
+
+
+def review(org: str, doc_id: int, extraction_id: int, action: str,
+           value: str = "", by_tid: str = "", by_label: str = "") -> Dict:
+    """人工复核：confirm 确认 / correct 改成 value / reject 删除。每次都记一行样本。"""
+    action = (action or "").strip().lower()
+    if action not in ACTIONS:
+        return {"ok": False, "error": "action 只能是 confirm / correct / reject"}
+    with _conn(org) as c:
+        x = c.execute("SELECT * FROM extractions WHERE id=? AND doc_id=?",
+                      (int(extraction_id), int(doc_id))).fetchone()
+        if not x:
+            return {"ok": False, "error": "没有这条抽取结果（或不属于这份文档）"}
+        after = x["value"] if action == "confirm" else ""
+        if action == "correct":
+            after = (value or "").strip()
+            if not after:
+                return {"ok": False, "error": "correct 需要给出修正后的 value"}
+        if action == "reject":
+            after = ""
+        now = _now()
+        c.execute("UPDATE extractions SET status=?, review_value=?, review_action=?, "
+                  "review_by=?, review_at=? WHERE id=?",
+                  ({"confirm": "auto", "correct": "review", "reject": "review"}[action],
+                   after if action == "correct" else "", action,
+                   by_label or by_tid or "", now, int(extraction_id)))
+        c.execute("INSERT INTO reviews(doc_id,extraction_id,field,action,before_value,"
+                  "after_value,rule_id,by_tid,by_label,ts) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (int(doc_id), int(extraction_id), x["field"], action,
+                   x["value"], after, x["rule_id"], by_tid or "", by_label or "", now))
+        c.commit()
+        row = c.execute("SELECT * FROM extractions WHERE id=?", (int(extraction_id),)).fetchone()
+    out = _row(row)
+    out["status"] = _review_status(out)
+    out.update({"ok": True, "action": action, "sample_saved": True,
+                "note": "已作为本企业标注样本归档（仅存入本企业独立大脑库）"})
+    return out
+
+
+def summary(org: str) -> Dict:
+    with _conn(org) as c:
+        docs = c.execute("SELECT COUNT(*) AS n FROM docs").fetchone()["n"]
+        rows = c.execute("SELECT status, COUNT(*) AS n FROM extractions GROUP BY status").fetchall()
+        samples = c.execute("SELECT COUNT(*) AS n FROM reviews").fetchone()["n"]
+        latest = c.execute("SELECT rule_id, action, before_value, after_value, ts FROM reviews"
+                           " ORDER BY id DESC LIMIT 10").fetchall()
+    st = {r["status"]: int(r["n"]) for r in rows}
+    with _conn(org) as c:
+        ev = c.execute("SELECT COUNT(*) AS n FROM events").fetchone()["n"]
+    return {"ok": True, "engine": ENGINE, "docs": int(docs), "samples": int(samples),
+            "events": int(ev),
+            "auto": st.get("auto", 0), "review": st.get("review", 0),
+            "recent_reviews": [_row(r) for r in latest],
+            "brain": os.path.basename(org_path(org))}
+
+
+def record_event(org: str, doc_id: int, event: str, extraction_id: int = 0,
+                 field: str = "", layout: str = "", by_tid: str = "",
+                 by_label: str = "") -> Dict:
+    """记一条隐式/弱反馈。只进本企业库，权重低于显式复核，不直接当结论。"""
+    event = (event or "").strip().lower()
+    if event not in EVENT_WEIGHTS:
+        return {"ok": False, "error": "未知事件：%s（可用：%s）" % (
+            event, "/".join(sorted(EVENT_WEIGHTS)))}
+    with _conn(org) as c:
+        d = c.execute("SELECT id, sha256 FROM docs WHERE id=?", (int(doc_id),)).fetchone()
+        if not d:
+            return {"ok": False, "error": "没有这份文档（或不属于当前企业）"}
+        c.execute("INSERT INTO events(doc_id,extraction_id,event,field,layout,by_tid,by_label,ts)"
+                  " VALUES(?,?,?,?,?,?,?,?)",
+                  (int(doc_id), int(extraction_id or 0), event, field or "",
+                   layout or d["sha256"][:16], by_tid or "", by_label or "", _now()))
+        c.commit()
+    return {"ok": True, "event": event, "weight": EVENT_WEIGHTS[event],
+            "note": "已记入本企业学习池（弱信号，仅本地）"}
+
+
+def learning_signals(org: str, doc_id: Optional[int] = None) -> Dict:
+    """给学习池一个可核查的形态：按字段汇总显式/弱信号权重，不黑箱。"""
+    q = ("SELECT field, event, COUNT(*) AS n FROM events WHERE field!='' "
+         + ("AND doc_id=? " if doc_id is not None else "")
+         + "GROUP BY field, event ORDER BY field")
+    args = (int(doc_id),) if doc_id is not None else ()
+    with _conn(org) as c:
+        ev = c.execute(q, args).fetchall()
+        rv = c.execute(
+            "SELECT field, action, COUNT(*) AS n FROM reviews "
+            + ("WHERE doc_id=? " if doc_id is not None else "")
+            + "GROUP BY field, action", args).fetchall()
+    per: Dict[str, Dict] = {}
+    for r in ev:
+        per.setdefault(r["field"], {"explicit": 0.0, "implicit": 0.0, "events": {}})["implicit"] += (
+            EVENT_WEIGHTS.get(r["event"], 0.0) * int(r["n"]))
+        per[r["field"]]["events"][r["event"]] = int(r["n"])
+    for r in rv:
+        w = {"confirm": 1.0, "correct": 1.0, "reject": -1.0}.get(r["action"], 0.0)
+        per.setdefault(r["field"], {"explicit": 0.0, "implicit": 0.0, "events": {}})
+        per[r["field"]]["explicit"] += w * int(r["n"])
+    return {"ok": True, "signals": per}
+
+
+_CN_STOP = set("的了和及与或在为是对将把被等其之与该本此这那有也就都而但如若则即等中上下"
+               "我们你们他们以及一个一些进行相关通过根据关于由于对于")
+_CN_STOP_WORDS = ("本公告", "有关", "相关", "应当", "可以", "按照", "根据", "以及", "或者",
+                  "规定", "其他", "进行", "已经", "不得", "不再", "以下", "如下", "上述",
+                  "其中", "包括", "同时", "并且", "应该", "需要", "特此公告")
+
+
+def suggest_terms(text: str, limit: int = 15) -> List[Dict]:
+    """领域词候选（无模型、纯统计）：人只需「认领/命名」，不用手写正则。
+
+    三条来源：冒号前的标签短语（表格/公文最常见）、引号里的专有说法、
+    在同一篇里反复出现且不是通用虚词的 3–6 字片段（互信息式边界：频次 >=3 且不长于更长同频片段）。
+    """
+    text = text or ""
+    cand: Dict[str, Dict] = {}
+
+    def add(term: str, why: str, n: int = 1):
+        term = term.strip()
+        if len(term) < 2 or len(term) > 14 or any(c in _CN_STOP for c in term):
+            return
+        if term in _CN_STOP_WORDS:
+            return
+        d = cand.setdefault(term, {"term": term, "count": 0, "why": why})
+        d["count"] += n
+
+    for m in re.finditer(r"(?m)(?:^|\n)[ \t]*([\u4e00-\u9fa5]{2,12})[ \t]*[:：]", text):
+        add(m.group(1), "冒号前标签")
+    for m in re.finditer(r'[“"]([\u4e00-\u9fa5]{2,12})[”"]', text):
+        add(m.group(1), "引号内说法")
+    for m in re.finditer(r"《([^》]{2,20})》", text):
+        add(m.group(1), "书名号内文件")
+
+    # 高频 n-gram（限同一行内滑动，避免跨行拼词）
+    grams: Dict[str, int] = {}
+    for line in text.split("\n"):
+        run = re.findall(r"[\u4e00-\u9fa5]{2,}", line)
+        for seg in run:
+            n = len(seg)
+            for size in (3, 4, 5, 6):
+                for i in range(0, max(0, n - size + 1)):
+                    g = seg[i:i + size]
+                    if g in _CN_STOP_WORDS:
+                        continue
+                    grams[g] = grams.get(g, 0) + 1
+    items = [(g, c) for g, c in grams.items() if c >= 3 and g not in _CN_STOP_WORDS]
+    items.sort(key=lambda x: (-(x[1] * len(x[0])), x[0]))
+    picked: List[str] = []
+    def _overlap(a: str, b: str) -> int:
+        best = 0
+        for i in range(len(a)):
+            for j in range(len(a) - i, best, -1):
+                if a[i:i + j] in b:
+                    best = j
+                    break
+        return best
+
+    for g, c in items:
+        if any(_overlap(g, p) >= 3 for p in picked):   # 与已选片段重合 >=3 字就跳过
+            continue
+        picked.append(g)
+        add(g, "高频片段", c)
+        if len(picked) >= limit:
+            break
+
+    out = []
+    for d in sorted(cand.values(), key=lambda x: (-x["count"], x["term"])):
+        pos = text.find(d["term"])
+        if pos < 0:
+            continue
+        out.append({"term": d["term"], "count": d["count"], "why": d["why"],
+                    "start": pos, "end": pos + len(d["term"])})
+    return out[:limit]
+
+
+def suggest_for_doc(org: str, doc_id: int, limit: int = 15) -> Dict:
+    with _conn(org) as c:
+        d = c.execute("SELECT id, text FROM docs WHERE id=?", (int(doc_id),)).fetchone()
+    if not d:
+        return {"ok": False, "error": "没有这份文档（或不属于当前企业）"}
+    return {"ok": True, "doc_id": int(doc_id), "uses_llm": False, "egress": "none",
+            "terms": suggest_terms(d["text"], limit)}
+
+
+def export_samples(org: str) -> Dict:
+    """导出本企业的标注样本（只属于本企业，不含网络调用）。"""
+    with _conn(org) as c:
+        rows = c.execute("SELECT doc_id,field,action,before_value,after_value,rule_id,"
+                         "by_label,ts FROM reviews ORDER BY id").fetchall()
+    return {"schema": "anlangen.brain.samples/1", "engine": ENGINE, "org_hint": _slug(org),
+            "samples": [_row(r) for r in rows]}
+
+
+def reset(org: str) -> bool:
+    """仅测试用：清空本企业大脑。"""
+    p = org_path(org)
+    try:
+        os.remove(p)
+        return True
+    except FileNotFoundError:
+        return False

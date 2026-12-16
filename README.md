@@ -570,6 +570,31 @@ python tools/build_catalog_from_xlsx.py 新表.xlsx --import    # 换表：CSV +
 
 ---
 
+## 企业规则大脑（一期，`anlangen/brain/`）
+
+不做"通才模型"：给每家企业一个**独立、本地、带原文偏移、越用越准**的规则大脑。
+一期只做确定性层，不联网、不调大模型、不生成改写：
+
+- `rules.py`：确定性正则规则（公告编号/项目编号/发文与落款单位/发布·起算·截止时间/
+  预算·限价·投资·合同金额/采购单位），每条字段返回 `value`（原文切片）、`start/end`
+  （字符偏移，可点击回原句）、`rule_id`、`conf`、`status`；同字段多值**不拍板**，标冲突转待核。
+- `store.py`：一家企业一个独立 sqlite（`data/brain/<sha1(org)>.sqlite`）；
+  确认/更正/驳回逐条沉淀为本企业标注样本，跨企业物理隔离，不共享样本与权重。
+- `tools/brain.py`：命令行 `extract / list / show / review`。
+- 接口：`POST /api/brain/extract`、`POST /api/brain/review`、`POST /api/brain/event`、`GET /api/brain/docs`、`GET /api/brain/doc?id=`、`GET /api/brain/signals`、`GET /api/brain/suggest?id=`（企业令牌鉴权，按令牌 `org` 隔离）。
+- 隐式反馈（弱信号，仅本地）：`view_source`(0.4) 点开原文对照、`ignore`(-0.2) 忽略字段、`confirm_layout`(0.3) 连续确认同一版式；显式复核 `confirm/correct` 1.0、`reject` -1.0，按字段汇总的权重可在 `/api/brain/signals` 核查，不做黑箱。
+- 领域词候选（不靠通用词表）：`suggest_terms` 用冒号前标签、引号/书名号内说法、高频 3–6 字片段找「这家企业文档自己的关键词」，人只需认领/命名，不用手写正则。
+- 校准 ≠ 训练：逐字段用本企业历史确认记录算「置信档 → 实际通过率」的查表并滚动更新，不改规则、不做梯度更新，可解释、可回滚。
+- 真实夹具：`examples/real/`（海关总署公告、上交所上市公司公告、政府采购招标公告，均带公开 URL）；`examples/trade/` 是**真实外贸单证**：SEC 备案的真实 SWIFT MT700 信用证、广东松发陶瓷 6 艘 VLCC 出口合同公告、吉林大学允许进口设备招标公告（均带公开 URL / sha256 / 解析文本）。
+- 外贸字段族 `anlangen/brain/trade.py`：信用证（号/开证日/效期/金额/浮动/分批/转运/装运港/目的港/最迟装运日/45A 货物/46A 单据清单/47A 溢短装·不符点费·UCP 600/71B 费用/48 交单期）、出口合同（标的/金额/支付货币/交期/争议解决）、进口招标（进口产品/合同履行期限）。`store.extract_doc` 已合并 `rules + trade`；英文术语候选 `suggest_terms_en`、中文种子词表 `suggest_terms_cn`。
+
+```bash
+python -m unittest tests.test_brain -v
+python tools/brain.py extract examples/real/ccgp_t20251120_25734773.html
+# 入库 → 复核（存企业大脑样本）
+python tools/brain.py extract examples/real/customs_2025_58.pdf --org ACME --save
+```
+
 ## 双层架构中的位置
 
 本仓库实现的是 **anlangen 的阶段 0 / 基础层**：
