@@ -47,6 +47,39 @@ def seed_data() -> None:
                     pass
 
 
+def local_token() -> str:
+    """本机免登录令牌：只监听 127.0.0.1，首次生成存在 data/desktop_token.txt。
+    企业大脑 /brain 需要企业令牌；桌面版自动签发一个本机 owner 令牌并带进地址。"""
+    p = os.path.join(DATA, "desktop_token.txt")
+    old = ""
+    try:
+        old = open(p, encoding="utf-8").read().strip()
+    except OSError:
+        pass
+    try:
+        if APP not in sys.path:
+            sys.path.insert(0, APP)
+        os.environ["ANLANGEN_DATA_DIR"] = DATA
+        from anlangen.store import Store
+        st = Store()
+        if old:
+            try:
+                if st.token_check(old):
+                    return old
+            except Exception:
+                pass
+        got = st.token_new("桌面版本机（自动签发，仅本机 127.0.0.1）", org="local",
+                           role="owner", note="桌面安装包首次启动自动生成")
+        tok = got.get("token", "")
+        if tok:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(tok)
+        return tok
+    except Exception as e:  # noqa: BLE001
+        print("（本机令牌生成失败：%s；仍可直接访问质检页 /lqa）" % e)
+        return ""
+
+
 def free_port(preferred: int) -> int:
     for p in [preferred] + list(range(preferred + 1, preferred + 30)):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -58,10 +91,9 @@ def free_port(preferred: int) -> int:
     return preferred
 
 
-def _open_when_ready(port: int) -> None:
+def _open_when_ready(port: int, url: str) -> None:
     if os.environ.get("ANLANGEN_NO_BROWSER"):
         return
-    url = "http://127.0.0.1:%d/brain" % port
     for _ in range(40):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.settimeout(0.3)
@@ -83,12 +115,17 @@ def main() -> int:
     env["ANLANGEN_HOST"] = "127.0.0.1"
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    print("=" * 56)
-    print(" anlangen 工作台启动中 ...")
-    print(" 浏览器没自动打开的话，手动访问： http://127.0.0.1:%d/brain" % port)
+    token = local_token()
+    brain_url = "http://127.0.0.1:%d/brain" % port + ("?token=" + token if token else "")
+    lqa_url = "http://127.0.0.1:%d/lqa" % port
+    print("=" * 60)
+    print(" anlangen 桌面版启动中 ...")
+    print(" 企业大脑：%s" % brain_url)
+    print(" 本地化质检：%s" % lqa_url)
+    print(" 浏览器没自动打开的话，手动复制上面的地址。")
     print(" 这个窗口不要关；关掉窗口服务就停了。")
-    print("=" * 56)
-    threading.Thread(target=_open_when_ready, args=(port,), daemon=True).start()
+    print("=" * 60)
+    threading.Thread(target=_open_when_ready, args=(port, brain_url), daemon=True).start()
     return subprocess.call([sys.executable, os.path.join(APP, "server.py"), str(port)],
                            env=env, cwd=BASE)
 

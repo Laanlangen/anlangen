@@ -26,7 +26,7 @@ ROOT_NAME = "anlangen-win64"
 
 APP_FILES = ["server.py", "README.md", "LICENSE", "requirements.txt",
              "requirements-optional.txt"]
-APP_DIRS = ["anlangen", "web", "tools"]
+APP_DIRS = ["anlangen", "lqa", "web", "tools"]
 SEED_FILES = ["categories.json", "demo_sources.json", "demo_report.md",
               "sites_seed.json", "sites_seed_cn.json", "site_health.json"]
 SEED_DIRS = ["sources"]
@@ -121,7 +121,11 @@ def build(out_dir: str, no_zip: bool = False, runtime_zip: str = "") -> str:
     readme = (
         "anlangen 桌面版（Windows 64 位）\n"
         "================================\n\n"
-        "启动：双击「启动工作台.bat」，浏览器会自动打开工作台。\n"
+        "启动：双击「启动工作台.bat」，浏览器会自动打开工作台（本机自动登录，仅监听 127.0.0.1）。\n"
+        "两个功能在同一份包、同一个服务里：\n"
+        "  · 企业大脑 /brain      —— 收文抽取、复核学习、分类/关键句、蓝区脱敏外发（一至四期）\n"
+        "  · 本地化质检 /lqa      —— 外文文档翻译质检：占位符/数字/术语/禁用译法/漏译/长度/标点/段错位，\n"
+        "                            带术语库（按客户分组）与翻译记忆，可直接贴原文译文或上传文件\n"
         "停止：关掉黑色窗口即可。\n\n"
         "更新：先关掉工作台，再双击「更新.bat」，它会从 GitHub 拉最新版本，只替换 app/，\n"
         "      data/ 里的数据（企业、单证、学习记录）不会动。连不上外网时，\n"

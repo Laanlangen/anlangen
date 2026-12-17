@@ -26,7 +26,7 @@ from anlangen.engine import Engine
 from anlangen.models import Source, Template
 from anlangen.store import Store
 from anlangen import __version__
-from anlangen import llm, vision, impact, identity, docparse, source_packs
+from anlangen import llm, vision, impact, identity, docparse, source_packs, lqa_bridge
 from anlangen.brain import store as brain, learn as brain_learn, model as brain_model, blue as brain_blue
 
 # 云端部署由沙箱注入 PORT；本地仍可用命令行参数指定
@@ -413,6 +413,27 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         qs = parse_qs(urlparse(self.path).query)
         _log_hit(self, path)
+
+        if path in ("/lqa", "/lqa.html"):
+            self._static("lqa.html", "text/html; charset=utf-8")
+            return
+        if path == "/lqa.js":
+            self._static("lqa.js", "application/javascript; charset=utf-8")
+            return
+        if path == "/lqa.css":
+            self._static("lqa.css", "text/css; charset=utf-8")
+            return
+        if path == "/api/lqa/meta":
+            self._json(lqa_bridge.meta())
+            return
+        if path == "/api/lqa/terms":
+            client = (qs.get("client") or [""])[0]
+            group = (qs.get("group") or [""])[0]
+            self._json(lqa_bridge.terms_view(client=client, group=group))
+            return
+        if path == "/api/lqa/tm":
+            self._json({"ok": True, "tm": lqa_bridge.tm_stats()})
+            return
 
         if path in ("/", "/index.html"):
             try:
@@ -851,6 +872,44 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(urlparse(self.path).query)
         body = self._body()
         _log_hit(self, "POST " + path)
+
+        if path == "/api/lqa/check":
+            r = lqa_bridge.check(body if isinstance(body, dict) else {})
+            self._json(r, 200 if r.get("ok") else (400 if r.get("error") else 500))
+            return
+        if path == "/api/lqa/terms/import":
+            r = lqa_bridge.import_terms_csv(
+                str(body.get("csv") or body.get("text") or ""),
+                client=str(body.get("client") or "").strip(),
+                group=str(body.get("group") or "").strip(),
+                industry=str(body.get("industry") or "").strip(),
+                source=str(body.get("source") or "页面导入").strip())
+            self._json(r, 200 if r.get("ok") else 400)
+            return
+        if path == "/api/lqa/parse":
+            r = lqa_bridge.parse_document(str(body.get("name") or ""),
+                                          str(body.get("data") or ""))
+            self._json(r, 200 if r.get("ok") else 400)
+            return
+        if path == "/api/lqa/translate":
+            byok = {"key": (self.headers.get("X-LLM-Key") or "").strip(),
+                    "provider": (self.headers.get("X-LLM-Provider") or "").strip(),
+                    "model": (self.headers.get("X-LLM-Model") or "").strip()}
+            use_byok = bool(byok["key"])
+            if not use_byok and not llm.available():
+                self._json({"ok": False, "need_llm": True,
+                            "error": "没有可用的模型 Key：配置企业共享 Key，或在页面填自己的 Key（只存当前浏览器）"})
+                return
+            if not use_byok:
+                allow, why = _llm_gate(self.client_address[0])
+                if not allow:
+                    self._json({"ok": False, "error": why})
+                    return
+                _llm_spend(self.client_address[0])
+            r = lqa_bridge.translate(body if isinstance(body, dict) else {},
+                                     override=byok if use_byok else None)
+            self._json(r, 200 if r.get("ok") else 400)
+            return
 
         if path == "/api/owner/tokens":
             # 发一张新令牌：明文只回这一次，之后库里只有哈希

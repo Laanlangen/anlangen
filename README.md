@@ -677,3 +677,11 @@ python tools/brain_e2e.py --file examples/trade/sec_lc_keyuan_2011.txt --purpose
   断网可用 `runtime\python.exe updater.py --zip 更新包.zip` 离线更新；`--check` 只检查不替换；
 - 数据目录可用 `ANLANGEN_DATA_DIR` 指向包外；`ANLANGEN_HOST` 控制监听地址（默认 `0.0.0.0`，桌面启动器设为 `127.0.0.1`）；
 - 安装包内不含任何 Key、管理令牌与历史运行数据，首次启动时自动生成/播种默认样例。
+
+## 本地化质检（/lqa，已并入同一工作台）
+- 页面：`/lqa`（免企业令牌，本机直接可用；顶部有入口连到 `/brain` 与首页）。
+- 接口：`GET /api/lqa/meta|terms|tm`，`POST /api/lqa/check|translate|terms/import|parse`。
+  术语库存 `data/lqa/terms.json`（按客户隔离，不填客户用通用条目），翻译记忆存 `data/lqa/tm.json`；
+  翻译复用 `anlangen.llm`（服务端共享 Key 或页面 BYOK `X-LLM-*`，无 Key 明确报错不冒充译文）。
+- 源码：`lqa/` 为 anlangen-lqa 的并入副本（同一套规则与术语库结构），桌面安装包直接打包。
+- 测试：`tests/test_lqa_integration.py`（术语隔离、规则、TM 精确/模糊、数字改动不复用、无 Key 失败）。

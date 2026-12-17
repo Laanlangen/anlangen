@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>anlangen · 本地化质检</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/lqa.css">
+</head>
+<body>
+<div class="shell lqa-shell">
+<header class="top">
+  <div class="brand">anlangen<i> / </i>本地化质检</div>
+  <div class="top-right">
+    <a class="foot-link" href="/">首页</a>
+    <a class="foot-link" href="/brain">企业大脑</a>
+  </div>
+</header>
+
+<section class="lqa-head">
+  <h1>本地化质检</h1>
+  <p class="lead">外文合同、说明书、投标文件翻译之后，逐段检查漏译、数字/单位、占位符、术语与禁用译法、照抄原文、长度异常、半角标点、段落错位。每条都能指到第几段、哪条规则、原文和译文是什么。</p>
+  <div class="lqa-meta" id="metaLine">正在读取能力清单 ...</div>
+</section>
+
+<div class="lqa-grid">
+  <section class="lqa-card">
+    <div class="lqa-card-h">待检文档</div>
+    <div class="lqa-row2">
+      <label class="lqa-field"><span>原文语言（可选）</span><input id="srcLang" placeholder="如 pt / en / de"></label>
+      <label class="lqa-field"><span>目标语言</span><input id="tgtLang" value="zh"></label>
+    </div>
+    <label class="lqa-field"><span>上传原文文件（txt / docx / pdf / 图片等，自动解析）</span>
+      <input type="file" id="fileSrc" accept=".txt,.md,.html,.htm,.csv,.json,.docx,.pptx,.xlsx,.pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp">
+    </label>
+    <label class="lqa-field"><span>原文</span>
+      <textarea id="src" rows="8" placeholder="粘贴原文，或先上传文件自动解析。段落之间用空行隔开。"></textarea>
+    </label>
+    <label class="lqa-field"><span>译文</span>
+      <textarea id="tgt" rows="8" placeholder="粘贴译文；或点「翻译」用已配置的模型生成。"></textarea>
+    </label>
+
+    <details class="lqa-adv">
+      <summary>术语与模型 Key（可选）</summary>
+      <div class="lqa-row3">
+        <label class="lqa-field"><span>客户（术语库按客户隔离）</span><input id="client" placeholder="如 ACME；留空=只用通用条目"></label>
+        <label class="lqa-field"><span>分组（可选）</span><input id="group" placeholder="如 医疗器械"></label>
+        <label class="lqa-field"><span>行业（可选）</span><input id="industry" placeholder="如 医疗器械"></label>
+      </div>
+      <label class="lqa-field"><span>临时术语（每行「原文=>译文」，只对本次检查生效）</span>
+        <textarea id="extraTerms" rows="2" placeholder="comprimidos=>片剂"></textarea>
+      </label>
+      <div class="lqa-row3">
+        <label class="lqa-field"><span>模型 Key（只存当前标签页，可选）</span><input id="llmKey" type="password" placeholder="留空用服务端配置"></label>
+        <label class="lqa-field"><span>服务商</span><input id="llmProvider" placeholder="deepseek"></label>
+        <label class="lqa-field"><span>模型名（可选）</span><input id="llmModel" placeholder="deepseek-flash"></label>
+      </div>
+    </details>
+
+    <div class="lqa-actions">
+      <button class="lqa-btn primary" id="btnCheck">开始质检</button>
+      <button class="lqa-btn" id="btnTranslate">翻译并质检</button>
+      <button class="lqa-btn" id="btnSample">填入示例</button>
+      <button class="lqa-btn" id="btnClear">清空</button>
+      <span class="lqa-msg" id="msg"></span>
+    </div>
+  </section>
+
+  <section class="lqa-card">
+    <div class="lqa-card-h">质检结果 <span id="resMeta"></span>
+      <button class="lqa-mini" id="btnExport" hidden>导出 JSON 报告</button>
+    </div>
+    <div class="lqa-summary" id="summary"></div>
+    <div id="findings"></div>
+    <div class="lqa-empty" id="resEmpty">贴入原文和译文，点「开始质检」。<br>每段的问题会按错误 / 警告 / 提醒分开列出，并带上原文与译文片段。</div>
+  </section>
+</div>
+
+<section class="lqa-card lqa-terms">
+  <div class="lqa-card-h">术语库 <span id="termStats"></span></div>
+  <div class="lqa-terms-grid">
+    <div>
+      <p class="lqa-tip">CSV 列：<code>原文,译文,备注,禁用译法（用 | 分隔）,歧义（1/0）</code>。填了客户就只对该客户生效；客户留空的通用条目对所有客户生效。导入后会自动用于质检。</p>
+      <div class="lqa-row3">
+        <label class="lqa-field"><span>归属客户</span><input id="csvClient" placeholder="如 ACME"></label>
+        <label class="lqa-field"><span>分组</span><input id="csvGroup" placeholder="如 医疗器械"></label>
+        <label class="lqa-field"><span>从 CSV 文件读入</span><input type="file" id="fileCsv" accept=".csv,.txt"></label>
+      </div>
+      <label class="lqa-field"><span>或直接粘贴 CSV</span>
+        <textarea id="csvText" rows="4" placeholder="原文,译文,备注,禁用译法,歧义&#10;comprimidos,片剂,剂型,,0&#10;INMETRO,巴西国家计量质量和技术研究院,,巴西计量院|INMETRO 认证,0"></textarea>
+      </label>
+      <div class="lqa-actions">
+        <button class="lqa-btn" id="btnImport">导入术语库</button>
+        <span class="lqa-msg" id="termMsg"></span>
+      </div>
+    </div>
+    <div class="lqa-terms-list" id="termsList"></div>
+  </div>
+</section>
+
+<footer class="foot">
+  <span>anlangen · 本地化质检 · 数据只在本机</span>
+  <span class="barcode">||| ||| || ||| || | |||</span>
+</footer>
+</div>
+<script src="/lqa.js"></script>
+</body>
+</html>
