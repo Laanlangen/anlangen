@@ -1,5 +1,44 @@
 # anlangen
 
+## English Summary
+
+**anlangen** is a local-first workbench for trade intelligence and trade-document processing: it watches the sources you trust, extracts structured fields with traceable source offsets, and runs bilingual localization QA — keeping files local unless you explicitly approve an outbound call.
+
+**Real local run (actual UI, not mockups; all sample data is fictional; UI is Chinese):**
+
+![Enterprise Brain: 18 fields extracted from a sample SWIFT MT700 documentary credit](docs/demo_brain.png)
+
+*Enterprise Brain — a sample SWIFT MT700 documentary credit → 18 fields extracted by deterministic rules (18 auto, 0 to review), each with source offset and rule id.*
+
+![Localization QA: 3 segments checked, 2 errors and 1 warning](docs/demo_lqa.png)
+
+*Localization QA — 3-segment EN→ZH sample → 2 errors + 1 warning (terminology consistency, forbidden term, number mismatch); 1 termbase entry applied.*
+
+**What it does**
+- **Mirror topology + incremental discovery:** five source adapters (`rss` / `sitemap` / `incremental` / `render` / `login`); conditional GET (`ETag` / `Last-Modified`) with content-hash incremental diff; time-window + half-life filtering (internships 7 days, leads 14 days, policy 30 days).
+- **Multilingual query expansion + official source packs:** one request expands into up to 30 `{keyword, language, country}` tuples; 20 markets and 62 official sources built in.
+- **Enterprise rule brain (Phases 1–4):** deterministic regex extraction with source offsets; weak supervision (0.5 confidence on accepted documents, error-driven re-teaching, duplicate guard); layout memory + anchor templates; TF-IDF n-gram + centroid cosine classifier; TextRank + 18 features + logistic regression key-sentence scoring; Wilson 95% CI calibration with Beta smoothing; red/blue dual channel with local masking and a tamper-evident hash-chained outbound ledger.
+- **Rendering layer & OCR fallback:** JS-rendered pages fall back to local headless Edge / Chrome (no Playwright / Selenium); scanned images and textless PDFs go through RapidOCR / Tesseract backends.
+- **Localization QA (merged into the same workbench):** 9 rule families with segment-level findings; per-client / per-industry termbases; translation memory with exact + fuzzy matching (threshold 0.80) that refuses to reuse translations when numbers or placeholders differ; layout reconstruction (docx/HTML tables, repeated headers/footers); 20 input formats.
+
+**Verified locally**
+- `202` automated tests pass: `python -m unittest discover -s tests -q`.
+- Windows desktop build: bundled Python runtime, localhost-only server, auto-issued owner token, offline updater that replaces `app/` and keeps `data/`.
+
+**Quick start**
+```bash
+git clone https://github.com/Laanlangen/anlangen.git
+cd anlangen
+python server.py
+# run tests
+python -m unittest discover -s tests -q
+```
+
+Chinese documentation continues below. Companion repository: [Laanlangen/anlangen-lqa](https://github.com/Laanlangen/anlangen-lqa) (localization QA engine, also merged into `/lqa` of this workbench).
+
+---
+
+
 > **精准情报引擎**——圈定你信任的网站，按时间窗发现更新，抽取正文，按你的模板提炼重点，只把结论推给你，而不是把链接堆给你。
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
